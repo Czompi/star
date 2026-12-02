@@ -33,7 +33,7 @@ func readSecret(name string) (string, error) {
 		return "", fmt.Errorf("failed to read %s_FILE: %w", name, err)
 	}
 
-	return strings.TrimSpace(string(contents)), nil
+	return strings.TrimRight(string(contents), "\r\n"), nil
 }
 
 func loadKeys(compromised bool) (*keyring.Keyring, error) {
@@ -56,9 +56,9 @@ func loadKeys(compromised bool) (*keyring.Keyring, error) {
 	}
 
 	previousTokens := []string{}
-	for token := range strings.SplitSeq(previous, ",") {
-		if trimmed := strings.TrimSpace(token); trimmed != "" {
-			previousTokens = append(previousTokens, trimmed)
+	for token := range strings.SplitSeq(strings.TrimRight(previous, "\r\n"), ",") {
+		if token != "" {
+			previousTokens = append(previousTokens, token)
 		}
 	}
 
