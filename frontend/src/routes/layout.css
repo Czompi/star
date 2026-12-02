@@ -9,13 +9,13 @@
 }
 
 @theme {
-  --color-background: #0c0a09;
-  --color-background-100: #141110;
-  --color-background-200: #2a2421;
-  --color-hover: #1a1614;
+  --color-background: #ffffff;
+  --color-background-100: #f5f5f5;
+  --color-background-200: #e5e5e5;
+  --color-hover: #d5d5d5;
   --color-primary: #e0a458;
   --color-muted: #7a6e65;
-  --color-foreground: #ede7e1;
+  --color-foreground: #0c0a09;
 
   --font-sans: "Instrument Sans", sans-serif;
   --font-serif: "Exo", sans-serif;
@@ -23,6 +23,16 @@
 
   /* todo: add this */
   --filter-grain: url("data:image/svg+xml,%3Csvg viewBox='0 0 256 256' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='4' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.035'/%3E%3C/svg%3E");
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --color-background: #0c0a09;
+    --color-background-100: #141110;
+    --color-background-200: #2a2421;
+    --color-hover: #1a1614;
+    --color-foreground: #ede7e1;
+  }
 }
 
 .input-clean {
