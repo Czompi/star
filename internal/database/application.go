@@ -2,14 +2,17 @@ package database
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"errors"
 	"log/slog"
+	"slices"
 	"time"
 
 	"github.com/lib/pq"
 	"github.com/tubblelive/star/internal/cryptography"
 	"github.com/tubblelive/star/internal/database/models"
+	"github.com/tubblelive/star/internal/tampering"
 	"github.com/vinovest/sqlx"
 )
 
@@ -40,6 +43,7 @@ var ApplicationConsents = []ApplicationConsent{
 }
 
 type Application struct {
+	tampering.Seal
 	ID               string             `json:"id"`
 	Kind             ApplicationKind    `json:"kind"`
 	Name             string             `json:"name"`
@@ -61,10 +65,27 @@ type Application struct {
 }
 
 type ApplicationRoleBinding struct {
+	tampering.Seal
 	ID            string    `json:"id"`
 	ApplicationID string    `json:"application_id" db:"application_id"`
 	RoleID        string    `json:"role_id" db:"role_id"`
 	CreatedAt     time.Time `json:"created_at" db:"created_at"`
+}
+
+func (application *Application) SealTable() string {
+	return "applications"
+}
+
+func (application *Application) SealID() string {
+	return application.ID
+}
+
+func (binding *ApplicationRoleBinding) SealTable() string {
+	return "application_role_bindings"
+}
+
+func (binding *ApplicationRoleBinding) SealID() string {
+	return binding.ID
 }
 
 func CreateApplicationSecret() string {
@@ -72,12 +93,51 @@ func CreateApplicationSecret() string {
 }
 
 func (db *Database) HashApplicationSecret(secret string) string {
-	return cryptography.HMAC(secret, db.config.AppToken)
+	return db.config.Keys.Hash(secret)
+}
+
+func (db *Database) VerifyApplicationSecret(ctx context.Context, application *Application, secret string) bool {
+	if application.ClientSecret == nil || secret == "" {
+		return false
+	}
+
+	stored := *application.ClientSecret
+	matched := slices.ContainsFunc(db.config.Keys.Hashes(secret), func(hash string) bool {
+		return subtle.ConstantTimeCompare([]byte(stored), []byte(hash)) == 1
+	})
+
+	if !matched {
+		return false
+	}
+
+	current := db.config.Keys.Hash(secret)
+	if stored == current {
+		return true
+	}
+
+	_, err := sealedUpdate[Application](
+		ctx,
+		db,
+		db.DB(),
+		[]string{application.ID},
+		`UPDATE applications SET client_secret = $1 WHERE client_secret = $2 AND id = ANY($3)`,
+		current,
+		stored,
+	)
+
+	if err != nil {
+		slog.Warn("failed to re-hash application secret with the current key", "application", application.ID, "err", err)
+	} else {
+		application.ClientSecret = &current
+	}
+
+	return true
 }
 
 func (db *Database) GetApplicationByID(ctx context.Context, id string) *Application {
-	application, err := sqlx.OneContext[Application](
+	application, err := one[Application](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM applications WHERE id = $1 LIMIT 1`,
 		id,
@@ -94,8 +154,9 @@ func (db *Database) GetApplicationByID(ctx context.Context, id string) *Applicat
 }
 
 func (db *Database) GetApplicationByClientID(ctx context.Context, clientID string) *Application {
-	application, err := sqlx.OneContext[Application](
+	application, err := one[Application](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM applications WHERE client_id = $1 LIMIT 1`,
 		clientID,
@@ -112,8 +173,9 @@ func (db *Database) GetApplicationByClientID(ctx context.Context, clientID strin
 }
 
 func (db *Database) GetApplicationByName(ctx context.Context, name string) *Application {
-	application, err := sqlx.OneContext[Application](
+	application, err := one[Application](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM applications WHERE name = $1 LIMIT 1`,
 		name,
@@ -130,8 +192,9 @@ func (db *Database) GetApplicationByName(ctx context.Context, name string) *Appl
 }
 
 func (db *Database) GetApplicationByNamespace(ctx context.Context, namespace string) *Application {
-	application, err := sqlx.OneContext[Application](
+	application, err := one[Application](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM applications WHERE namespace = $1 LIMIT 1`,
 		namespace,
@@ -148,8 +211,11 @@ func (db *Database) GetApplicationByNamespace(ctx context.Context, namespace str
 }
 
 func (db *Database) CreateApplication(ctx context.Context, application *Application) error {
-	_, err := db.DB().ExecContext(
+	return sealedInsert[Application](
 		ctx,
+		db,
+		db.DB(),
+		application.ID,
 		`
 		INSERT INTO applications (
 			id, kind, name, namespace, application_url, client_id,
@@ -175,27 +241,27 @@ func (db *Database) CreateApplication(ctx context.Context, application *Applicat
 		application.PrivilegedScopes,
 		application.SigningAlgorithm,
 	)
-
-	return err
 }
 
 func (db *Database) UpdateApplication(ctx context.Context, application *Application) error {
 	return db.updateApplication(ctx, db.DB(), application)
 }
 
-func (db *Database) updateApplication(ctx context.Context, execer sqlx.ExecerContext, application *Application) error {
-	_, err := execer.ExecContext(
+func (db *Database) updateApplication(ctx context.Context, execer sqlx.ExtContext, application *Application) error {
+	_, err := sealedUpdate[Application](
 		ctx,
+		db,
+		execer,
+		[]string{application.ID},
 		`
 		UPDATE applications
-		SET name = $2, application_url = $3, client_id = $4,
-		client_secret = $5, internal = $6, token_duration = $7,
-		session_duration = $8, redirect_uris = $9, development_mode = $10,
-		kind = $11, namespace = $12, consent = $13, privileged_scopes = $14,
-		signing_algorithm = $15, role_restricted = $16, device_flow = $17
-		WHERE id = $1
+		SET name = $1, application_url = $2, client_id = $3,
+		client_secret = $4, internal = $5, token_duration = $6,
+		session_duration = $7, redirect_uris = $8, development_mode = $9,
+		kind = $10, namespace = $11, consent = $12, privileged_scopes = $13,
+		signing_algorithm = $14, role_restricted = $15, device_flow = $16
+		WHERE id = ANY($17)
 		`,
-		application.ID,
 		application.Name,
 		application.ApplicationURL,
 		application.ClientID,
@@ -234,14 +300,19 @@ func (db *Database) UpdateApplicationWithRoles(ctx context.Context, application 
 	}
 
 	for _, roleID := range roleIDs {
-		_, err := tx.ExecContext(
+		bindingID := CreateID(ApplicationRoleBindingKey)
+
+		err := sealedInsert[ApplicationRoleBinding](
 			ctx,
+			db,
+			tx,
+			bindingID,
 			`
 			INSERT INTO application_role_bindings (
 				id, application_id, role_id, created_at
 			) VALUES ($1, $2, $3, $4)
 			`,
-			CreateID(ApplicationRoleBindingKey),
+			bindingID,
 			application.ID,
 			roleID,
 			time.Now(),
@@ -281,6 +352,7 @@ func (db *Database) UpdateApplicationWithRoles(ctx context.Context, application 
 func (db *Database) GetApplicationRoleIDs(ctx context.Context, applicationID string) []string {
 	bindings, err := list[ApplicationRoleBinding](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM application_role_bindings WHERE application_id = $1`,
 		applicationID,
@@ -304,6 +376,7 @@ func (db *Database) GetApplicationRoleIDs(ctx context.Context, applicationID str
 func (db *Database) GetAllApplicationRoleBindings(ctx context.Context) []ApplicationRoleBinding {
 	bindings, err := list[ApplicationRoleBinding](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM application_role_bindings`,
 	)
@@ -323,26 +396,16 @@ func (db *Database) UserCanAccessApplication(ctx context.Context, userID string,
 		return true
 	}
 
-	exists, err := sqlx.OneContext[bool](
-		ctx,
-		db.DB(),
-		`
-		SELECT EXISTS (
-			SELECT 1 FROM application_role_bindings
-			INNER JOIN role_bindings ON application_role_bindings.role_id = role_bindings.role_id
-			WHERE application_role_bindings.application_id = $1 AND role_bindings.user_id = $2
-		)
-		`,
-		application.ID,
-		userID,
-	)
-
+	roles, err := db.userRoles(ctx, userID, false)
 	if err != nil {
 		slog.Error("failed to check application access", "err", err, "user", userID, "application", application.ID)
 		return false
 	}
 
-	return exists
+	allowed := db.GetApplicationRoleIDs(ctx, application.ID)
+	return slices.ContainsFunc(roles, func(role Role) bool {
+		return slices.Contains(allowed, role.ID)
+	})
 }
 
 func (db *Database) DeleteApplicationByID(ctx context.Context, id string) error {
@@ -376,6 +439,7 @@ func (db *Database) DeleteApplicationByID(ctx context.Context, id string) error 
 func (db *Database) GetApplications(ctx context.Context) []Application {
 	applications, err := list[Application](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM applications ORDER BY created_at DESC`,
 	)
@@ -391,8 +455,9 @@ func (db *Database) GetApplications(ctx context.Context) []Application {
 }
 
 func (db *Database) GetLongestTokenDuration(ctx context.Context) (time.Duration, error) {
-	seconds, err := sqlx.OneContext[int](
+	seconds, err := one[int](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT COALESCE(MAX(token_duration), 0) FROM applications`,
 	)
@@ -405,7 +470,7 @@ func (db *Database) GetLongestTokenDuration(ctx context.Context) (time.Duration,
 }
 
 func (db *Database) GetApplicationCount(ctx context.Context) (int, error) {
-	count, err := sqlx.OneContext[int](ctx, db.DB(), `SELECT COUNT(*) FROM applications`)
+	count, err := one[int](ctx, db, db.DB(), `SELECT COUNT(*) FROM applications`)
 
 	if err != nil {
 		return 0, err

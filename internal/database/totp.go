@@ -7,13 +7,13 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/tubblelive/star/internal/cryptography"
-	"github.com/vinovest/sqlx"
+	"github.com/tubblelive/star/internal/tampering"
 )
 
 const TotpKey = "totp"
 
 type Totp struct {
+	tampering.Seal
 	ID           string    `json:"id"`
 	UserID       string    `json:"user_id" db:"user_id"`
 	Secret       string    `json:"secret"`
@@ -22,70 +22,66 @@ type Totp struct {
 	CreatedAt    time.Time `json:"created_at" db:"created_at"`
 }
 
-func (db *Database) GetTotpByID(ctx context.Context, id string) *Totp {
-	totp, err := sqlx.OneContext[Totp](
-		ctx,
-		db.DB(),
-		`SELECT * FROM totp WHERE id = $1 LIMIT 1`,
-		id,
-	)
+func (t *Totp) SealTable() string {
+	return "totp"
+}
 
+func (t *Totp) SealID() string {
+	return t.ID
+}
+
+func (t *Totp) SealOwner() string {
+	return t.UserID
+}
+
+func (db *Database) getTotp(ctx context.Context, query string, arg string) *Totp {
+	totp, err := one[Totp](ctx, db, db.DB(), query, arg)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil
 	} else if err != nil {
-		slog.Error("failed to get totp by id", "err", err)
+		slog.Error("failed to get totp", "err", err)
 		return nil
 	}
 
-	if totp.Secret, err = cryptography.DecryptAES(totp.Secret, db.config.AppToken); err != nil {
+	if totp.Secret, err = db.config.Keys.Decrypt(totp.Secret, "totp", "secret", totp.ID); err != nil {
 		slog.Error("failed to decrypt totp secret", "err", err)
 		return nil
 	}
 
 	return &totp
+}
+
+func (db *Database) GetTotpByID(ctx context.Context, id string) *Totp {
+	return db.getTotp(ctx, `SELECT * FROM totp WHERE id = $1 LIMIT 1`, id)
 }
 
 func (db *Database) GetUserTotp(ctx context.Context, userId string) *Totp {
-	totp, err := sqlx.OneContext[Totp](
-		ctx,
-		db.DB(),
-		`SELECT * FROM totp WHERE user_id = $1 LIMIT 1`,
-		userId,
-	)
-
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil
-	} else if err != nil {
-		slog.Error("failed to get totp by user", "err", err)
-		return nil
-	}
-
-	if totp.Secret, err = cryptography.DecryptAES(totp.Secret, db.config.AppToken); err != nil {
-		slog.Error("failed to decrypt totp secret", "err", err)
-		return nil
-	}
-
-	return &totp
+	return db.getTotp(ctx, `SELECT * FROM totp WHERE user_id = $1 LIMIT 1`, userId)
 }
 
 func (db *Database) DeleteTotpByID(ctx context.Context, id string) error {
-	_, err := db.DB().ExecContext(
+	_, err := sealedUpdate[Totp](
 		ctx,
-		`DELETE FROM totp WHERE id = $1`,
-		id,
+		db,
+		db.DB(),
+		[]string{id},
+		`DELETE FROM totp WHERE id = ANY($1)`,
 	)
 
 	return err
 }
 
 func (db *Database) CreateTotp(ctx context.Context, totp *Totp) error {
-	encrypted, err := cryptography.EncryptAES(totp.Secret, db.config.AppToken)
+	encrypted, err := db.config.Keys.Encrypt(totp.Secret, "totp", "secret", totp.ID)
 	if err != nil {
 		return err
 	}
 
-	_, err = db.DB().ExecContext(
+	return sealedInsert[Totp](
 		ctx,
+		db,
+		db.DB(),
+		totp.ID,
 		`
 		INSERT INTO totp (
 			id, user_id, secret, verified, created_at
@@ -97,19 +93,19 @@ func (db *Database) CreateTotp(ctx context.Context, totp *Totp) error {
 		totp.Verified,
 		totp.CreatedAt,
 	)
-
-	return err
 }
 
 func (db *Database) UpdateTotp(ctx context.Context, totp *Totp) error {
-	_, err := db.DB().ExecContext(
+	_, err := sealedUpdate[Totp](
 		ctx,
+		db,
+		db.DB(),
+		[]string{totp.ID},
 		`
 		UPDATE totp
-		SET verified = $2
-		WHERE id = $1
+		SET verified = $1
+		WHERE id = ANY($2)
 		`,
-		totp.ID,
 		totp.Verified,
 	)
 
@@ -117,42 +113,36 @@ func (db *Database) UpdateTotp(ctx context.Context, totp *Totp) error {
 }
 
 func (db *Database) UseTotpStep(ctx context.Context, id string, step int64) (bool, error) {
-	result, err := db.DB().ExecContext(
+	updated, err := sealedUpdate[Totp](
 		ctx,
+		db,
+		db.DB(),
+		[]string{id},
 		`
 		UPDATE totp
-		SET last_used_step = $2
-		WHERE id = $1 AND (last_used_step IS NULL OR last_used_step < $2)
+		SET last_used_step = $1
+		WHERE (last_used_step IS NULL OR last_used_step < $1) AND id = ANY($2)
 		`,
-		id,
 		step,
 	)
 
-	if err != nil {
-		return false, err
-	}
-
-	updated, err := result.RowsAffected()
 	return updated > 0, err
 }
 
 func (db *Database) IsTotpEnabled(ctx context.Context, userId string) (bool, error) {
-	count, err := sqlx.OneContext[int](
+	totp, err := list[Totp](
 		ctx,
+		db,
 		db.DB(),
-		`SELECT COUNT(*) FROM totp WHERE user_id = $1 AND verified = true LIMIT 1`,
+		`SELECT * FROM totp WHERE user_id = $1 AND verified = true`,
 		userId,
 	)
 
-	if err != nil {
-		return false, err
-	}
-
-	return count != 0, nil
+	return len(totp) > 0, err
 }
 
 func (db *Database) GetTotpCount(ctx context.Context) (int, error) {
-	count, err := sqlx.OneContext[int](ctx, db.DB(), `SELECT COUNT(*) FROM totp`)
+	count, err := one[int](ctx, db, db.DB(), `SELECT COUNT(*) FROM totp`)
 
 	if err != nil {
 		return 0, err

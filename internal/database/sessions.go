@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"github.com/tubblelive/star/internal/cryptography"
+	"github.com/tubblelive/star/internal/tampering"
 	"github.com/vinovest/sqlx"
 )
 
@@ -23,6 +23,7 @@ const (
 )
 
 type Session struct {
+	tampering.Seal
 	ID              string         `json:"id"`
 	FamilyID        string         `json:"family_id" db:"family_id"`
 	UserID          string         `json:"user_id" db:"user_id"`
@@ -42,9 +43,30 @@ type Session struct {
 	ExpiresAt       time.Time      `json:"expires_at" db:"expires_at"`
 }
 
+func (s *Session) SealTable() string {
+	return "sessions"
+}
+
+func (s *Session) SealID() string {
+	return s.ID
+}
+
+func (s *Session) SealDisposable() {}
+
+func (db *Database) decryptSession(session *Session) error {
+	address, err := db.config.Keys.Decrypt(session.Address, "sessions", "ip_address", session.ID)
+	if err != nil {
+		return err
+	}
+
+	session.Address = address
+	return nil
+}
+
 func (db *Database) GetSessionByFamily(ctx context.Context, familyID string) *Session {
-	session, err := sqlx.OneContext[Session](
+	session, err := one[Session](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM sessions WHERE family_id = $1 AND status = $2 LIMIT 1`,
 		familyID,
@@ -58,7 +80,7 @@ func (db *Database) GetSessionByFamily(ctx context.Context, familyID string) *Se
 		return nil
 	}
 
-	if session.Address, err = cryptography.DecryptAES(session.Address, db.config.AppToken); err != nil {
+	if err := db.decryptSession(&session); err != nil {
 		slog.Error("failed to decrypt session ip address", "err", err)
 		return nil
 	}
@@ -69,6 +91,7 @@ func (db *Database) GetSessionByFamily(ctx context.Context, familyID string) *Se
 func (db *Database) GetUserSessions(ctx context.Context, userId string) []Session {
 	sessions, err := list[Session](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM sessions WHERE user_id = $1`,
 		userId,
@@ -81,7 +104,7 @@ func (db *Database) GetUserSessions(ctx context.Context, userId string) []Sessio
 		return []Session{}
 	}
 
-	if err := db.decryptSessionAddresses(sessions); err != nil {
+	if err := db.decryptSessions(sessions); err != nil {
 		slog.Error("failed to decrypt session ip address", "err", err)
 		return []Session{}
 	}
@@ -100,39 +123,35 @@ func (db *Database) GetActiveUserSessions(ctx context.Context, userID string, be
 
 	query += ` ORDER BY created_at DESC, id DESC LIMIT $4`
 
-	sessions, err := list[Session](ctx, db.DB(), query, args...)
+	sessions, err := list[Session](ctx, db, db.DB(), query, args...)
 	if err != nil {
 		return nil, err
 	}
 
-	if err := db.decryptSessionAddresses(sessions); err != nil {
+	if err := db.decryptSessions(sessions); err != nil {
 		return nil, err
 	}
 
 	return sessions, nil
 }
 
-func (db *Database) decryptSessionAddresses(sessions []Session) error {
-	for idx, session := range sessions {
-		address, err := cryptography.DecryptAES(session.Address, db.config.AppToken)
-		if err != nil {
+func (db *Database) decryptSessions(sessions []Session) error {
+	for idx := range sessions {
+		if err := db.decryptSession(&sessions[idx]); err != nil {
 			return err
 		}
-
-		sessions[idx].Address = address
 	}
 
 	return nil
 }
 
 func (db *Database) GetSessionByToken(ctx context.Context, token string) *Session {
-	hashed := cryptography.HMAC(token, db.config.AppToken)
-
-	session, err := sqlx.OneContext[Session](
+	session, err := one[Session](
 		ctx,
+		db,
 		db.DB(),
-		`SELECT * FROM sessions WHERE token = $1 LIMIT 1`,
-		hashed,
+		`SELECT * FROM sessions WHERE token = ANY($1) LIMIT 1`,
+		pq.StringArray(db.config.Keys.Hashes(token)),
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -142,7 +161,7 @@ func (db *Database) GetSessionByToken(ctx context.Context, token string) *Sessio
 		return nil
 	}
 
-	if session.Address, err = cryptography.DecryptAES(session.Address, db.config.AppToken); err != nil {
+	if err := db.decryptSession(&session); err != nil {
 		slog.Error("failed to decrypt session ip address", "err", err)
 		return nil
 	}
@@ -179,16 +198,17 @@ func (db *Database) CreateSession(ctx context.Context, session *Session) error {
 	return db.insertSession(ctx, db.DB(), session)
 }
 
-func (db *Database) insertSession(ctx context.Context, execer sqlx.ExecerContext, session *Session) error {
-	hashedToken := cryptography.HMAC(session.Token, db.config.AppToken)
-
-	encryptedAddress, err := cryptography.EncryptAES(session.Address, db.config.AppToken)
+func (db *Database) insertSession(ctx context.Context, execer sqlx.ExtContext, session *Session) error {
+	encryptedAddress, err := db.config.Keys.Encrypt(session.Address, "sessions", "ip_address", session.ID)
 	if err != nil {
 		return err
 	}
 
-	_, err = execer.ExecContext(
+	return sealedInsert[Session](
 		ctx,
+		db,
+		execer,
+		session.ID,
 		`
 		INSERT INTO sessions (
 			id, family_id, user_id, account_id, application_id,
@@ -205,7 +225,7 @@ func (db *Database) insertSession(ctx context.Context, execer sqlx.ExecerContext
 		session.UserAgent,
 		session.Geolocation,
 		session.Device,
-		hashedToken,
+		db.config.Keys.Hash(session.Token),
 		session.Scopes,
 		session.Status,
 		session.AuthenticatedAt,
@@ -214,8 +234,6 @@ func (db *Database) insertSession(ctx context.Context, execer sqlx.ExecerContext
 		session.ExpiresAt,
 		session.ImpersonatorID,
 	)
-
-	return err
 }
 
 func (db *Database) RotateSession(ctx context.Context, current *Session, next *Session) (bool, error) {
@@ -226,24 +244,21 @@ func (db *Database) RotateSession(ctx context.Context, current *Session, next *S
 
 	defer tx.Rollback()
 
-	result, err := tx.ExecContext(
+	rotated, err := sealedUpdate[Session](
 		ctx,
+		db,
+		tx,
+		[]string{current.ID},
 		`
 		UPDATE sessions
-		SET status = $2, updated_at = $3
-		WHERE id = $1 AND status = $4
+		SET status = $1, updated_at = $2
+		WHERE id = ANY($4) AND status = $3
 		`,
-		current.ID,
 		SessionStateRotated,
 		time.Now(),
 		SessionStateActive,
 	)
 
-	if err != nil {
-		return false, err
-	}
-
-	rotated, err := result.RowsAffected()
 	if err != nil || rotated == 0 {
 		return false, err
 	}
@@ -256,8 +271,9 @@ func (db *Database) RotateSession(ctx context.Context, current *Session, next *S
 }
 
 func (db *Database) GetSessionCount(ctx context.Context) (int, error) {
-	count, err := sqlx.OneContext[int](
+	count, err := one[int](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT COUNT(*) FROM sessions WHERE status = $1 AND expires_at > $2`,
 		SessionStateActive,

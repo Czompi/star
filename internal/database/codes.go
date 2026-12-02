@@ -8,13 +8,13 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"github.com/tubblelive/star/internal/cryptography"
-	"github.com/vinovest/sqlx"
+	"github.com/tubblelive/star/internal/tampering"
 )
 
 const AuthCodeKey = "code"
 
 type AuthorizationCode struct {
+	tampering.Seal
 	ID string `json:"id"`
 
 	UserID         string  `json:"user_id" db:"user_id"`
@@ -40,9 +40,20 @@ type AuthorizationCode struct {
 	RedeemedAt *time.Time `json:"redeemed_at" db:"redeemed_at"`
 }
 
+func (c *AuthorizationCode) SealTable() string {
+	return "authorization_codes"
+}
+
+func (c *AuthorizationCode) SealID() string {
+	return c.ID
+}
+
+func (c *AuthorizationCode) SealDisposable() {}
+
 func (db *Database) GetAuthorizationCodeByID(ctx context.Context, id string) *AuthorizationCode {
-	authCode, err := sqlx.OneContext[AuthorizationCode](
+	authCode, err := one[AuthorizationCode](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM authorization_codes WHERE id = $1 LIMIT 1`,
 		id,
@@ -59,13 +70,12 @@ func (db *Database) GetAuthorizationCodeByID(ctx context.Context, id string) *Au
 }
 
 func (db *Database) GetAuthorizationCodeByCode(ctx context.Context, code string) *AuthorizationCode {
-	hashed := cryptography.HMAC(code, db.config.AppToken)
-
-	authCode, err := sqlx.OneContext[AuthorizationCode](
+	authCode, err := one[AuthorizationCode](
 		ctx,
+		db,
 		db.DB(),
-		`SELECT * FROM authorization_codes WHERE code = $1 LIMIT 1`,
-		hashed,
+		`SELECT * FROM authorization_codes WHERE code = ANY($1) LIMIT 1`,
+		pq.StringArray(db.config.Keys.Hashes(code)),
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -79,10 +89,11 @@ func (db *Database) GetAuthorizationCodeByCode(ctx context.Context, code string)
 }
 
 func (db *Database) CreateAuthorizationCode(ctx context.Context, code *AuthorizationCode) error {
-	hashedCode := cryptography.HMAC(code.Code, db.config.AppToken)
-
-	_, err := db.DB().ExecContext(
+	return sealedInsert[AuthorizationCode](
 		ctx,
+		db,
+		db.DB(),
+		code.ID,
 		`
 		INSERT INTO authorization_codes (
 			id, user_id, application_id, code, redirect_uri, scopes, state, nonce,
@@ -92,7 +103,7 @@ func (db *Database) CreateAuthorizationCode(ctx context.Context, code *Authoriza
 		code.ID,
 		code.UserID,
 		code.ApplicationID,
-		hashedCode,
+		db.config.Keys.Hash(code.Code),
 		code.RedirectURI,
 		code.Scopes,
 		code.State,
@@ -105,8 +116,6 @@ func (db *Database) CreateAuthorizationCode(ctx context.Context, code *Authoriza
 		code.RedeemedAt,
 		code.ImpersonatorID,
 	)
-
-	return err
 }
 
 func (db *Database) DeleteAuthorizationCodeByID(ctx context.Context, id string) error {
@@ -134,29 +143,23 @@ func (db *Database) DeleteDeadAuthCodes(ctx context.Context) (int64, error) {
 }
 
 func (db *Database) RedeemAuthorizationCode(ctx context.Context, id string, familyID string) (bool, error) {
-	result, err := db.DB().ExecContext(
+	affected, err := sealedUpdate[AuthorizationCode](
 		ctx,
-		`UPDATE authorization_codes SET redeemed_at = $1, family_id = $2 WHERE id = $3 AND redeemed_at IS NULL`,
+		db,
+		db.DB(),
+		[]string{id},
+		`UPDATE authorization_codes SET redeemed_at = $1, family_id = $2 WHERE redeemed_at IS NULL AND id = ANY($3)`,
 		time.Now(),
 		familyID,
-		id,
 	)
 
-	if err != nil {
-		return false, err
-	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-
-	return affected > 0, nil
+	return affected > 0, err
 }
 
 func (db *Database) GetAuthorizationCodesByUserID(ctx context.Context, userID string) []AuthorizationCode {
 	authCodes, err := list[AuthorizationCode](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM authorization_codes WHERE user_id = $1 ORDER BY created_at DESC`,
 		userID,

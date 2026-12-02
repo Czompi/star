@@ -2,6 +2,7 @@ package server
 
 import (
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"slices"
 	"strings"
@@ -45,17 +46,23 @@ func settingsRouter(router fiber.Router) {
 	router.Post("/captcha/test", middleware.RequireAuth, writeSettings, middleware.RequirePermission(permission.PermissionAdminWriteSettings), middleware.RateLimit(10), testCaptchaSettings)
 }
 
+var errSettingsTampered = fiber.NewError(409, "The stored settings failed their integrity check, trust or discard them from Security Alerts before saving")
+
 func currentSettings(star *state.StarServer, ctx fiber.Ctx) (*database.Settings, error) {
 	settings, err := star.Database.GetSettings(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	if settings == nil {
-		return nil, fiber.NewError(500, "This server has no settings configured")
+	if settings != nil {
+		return settings, nil
 	}
 
-	return settings, nil
+	if star.Database.SettingsExists(ctx) {
+		return nil, errSettingsTampered
+	}
+
+	return database.LockedDownSettings(), nil
 }
 
 func getSettings(ctx fiber.Ctx) error {
@@ -227,6 +234,10 @@ func updateSettings(ctx fiber.Ctx) error {
 		settings.LockoutDurationMinutes = *request.LockoutDurationMinutes
 	}
 
+	if request.RequireAdminMFA != nil {
+		settings.RequireAdminMFA = *request.RequireAdminMFA
+	}
+
 	applyEmailSettings(settings, &request)
 	applyCaptchaSettings(settings, &request)
 
@@ -279,7 +290,9 @@ func updateSettings(ctx fiber.Ctx) error {
 		settings.PasswordSettings = string(encoded)
 	}
 
-	if err := star.Database.UpdateSettings(ctx, settings); err != nil {
+	if err := star.Database.UpdateSettings(ctx, settings); errors.Is(err, database.ErrSettingsTampered) {
+		return errSettingsTampered
+	} else if err != nil {
 		return err
 	}
 

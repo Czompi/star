@@ -8,12 +8,14 @@ import (
 	"time"
 
 	"github.com/lib/pq"
+	"github.com/tubblelive/star/internal/tampering"
 	"github.com/vinovest/sqlx"
 )
 
 const ApplicationGrantKey = "grant"
 
 type ApplicationGrant struct {
+	tampering.Seal
 	ID            string         `json:"id"`
 	UserID        string         `json:"user_id" db:"user_id"`
 	ApplicationID string         `json:"application_id" db:"application_id"`
@@ -24,14 +26,23 @@ type ApplicationGrant struct {
 
 type UserApplicationGrant struct {
 	ApplicationGrant
-	ApplicationName string     `json:"application_name" db:"application_name"`
-	ApplicationURL  string     `json:"application_url" db:"application_url"`
-	LastUsedAt      *time.Time `json:"last_used_at" db:"last_used_at"`
+	ApplicationName string     `json:"application_name" db:"application_name" seal:"-"`
+	ApplicationURL  string     `json:"application_url" db:"application_url" seal:"-"`
+	LastUsedAt      *time.Time `json:"last_used_at" db:"last_used_at" seal:"-"`
+}
+
+func (g *ApplicationGrant) SealTable() string {
+	return "application_grants"
+}
+
+func (g *ApplicationGrant) SealID() string {
+	return g.ID
 }
 
 func (db *Database) GetApplicationGrant(ctx context.Context, userID string, applicationID string) *ApplicationGrant {
-	grant, err := sqlx.OneContext[ApplicationGrant](
+	grant, err := one[ApplicationGrant](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM application_grants WHERE user_id = $1 AND application_id = $2 LIMIT 1`,
 		userID,
@@ -51,6 +62,7 @@ func (db *Database) GetApplicationGrant(ctx context.Context, userID string, appl
 func (db *Database) GetUserApplicationGrants(ctx context.Context, userID string) []UserApplicationGrant {
 	grants, err := list[UserApplicationGrant](
 		ctx,
+		db,
 		db.DB(),
 		`
 		SELECT
@@ -78,23 +90,62 @@ func (db *Database) GetUserApplicationGrants(ctx context.Context, userID string)
 }
 
 func (db *Database) SaveApplicationGrant(ctx context.Context, grant *ApplicationGrant) error {
-	_, err := db.DB().ExecContext(
-		ctx,
-		`
-		INSERT INTO application_grants (id, user_id, application_id, scopes, created_at, updated_at)
-		VALUES ($1, $2, $3, $4, $5, $6)
-		ON CONFLICT (user_id, application_id)
-		DO UPDATE SET scopes = EXCLUDED.scopes, updated_at = EXCLUDED.updated_at
-		`,
-		grant.ID,
-		grant.UserID,
-		grant.ApplicationID,
-		grant.Scopes,
-		grant.CreatedAt,
-		grant.UpdatedAt,
-	)
+	return db.transaction(ctx, db.DB(), func(tx sqlx.ExtContext) error {
+		existing, err := list[ApplicationGrant](
+			ctx,
+			db,
+			tx,
+			`SELECT * FROM application_grants WHERE user_id = $1 AND application_id = $2 FOR UPDATE`,
+			grant.UserID,
+			grant.ApplicationID,
+		)
 
-	return err
+		if err != nil {
+			return err
+		}
+
+		if len(existing) > 0 {
+			_, err := sealedUpdate[ApplicationGrant](
+				ctx,
+				db,
+				tx,
+				[]string{existing[0].ID},
+				`UPDATE application_grants SET scopes = $1, updated_at = $2 WHERE id = ANY($3)`,
+				grant.Scopes,
+				grant.UpdatedAt,
+			)
+
+			return err
+		}
+
+		_, err = tx.ExecContext(
+			ctx,
+			`DELETE FROM application_grants WHERE user_id = $1 AND application_id = $2`,
+			grant.UserID,
+			grant.ApplicationID,
+		)
+
+		if err != nil {
+			return err
+		}
+
+		return sealedInsert[ApplicationGrant](
+			ctx,
+			db,
+			tx,
+			grant.ID,
+			`
+			INSERT INTO application_grants (id, user_id, application_id, scopes, created_at, updated_at)
+			VALUES ($1, $2, $3, $4, $5, $6)
+			`,
+			grant.ID,
+			grant.UserID,
+			grant.ApplicationID,
+			grant.Scopes,
+			grant.CreatedAt,
+			grant.UpdatedAt,
+		)
+	})
 }
 
 func (db *Database) RevokeApplicationGrant(ctx context.Context, userID string, applicationID string) error {

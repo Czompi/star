@@ -47,8 +47,14 @@ func getMfaFactors(ctx fiber.Ctx) error {
 		return err
 	}
 
+	required, err := mfa.IsEnrollmentRequired(ctx, star, userID)
+	if err != nil {
+		return err
+	}
+
 	return ctx.JSON(fiber.Map{
-		"factors": factors,
+		"factors":  factors,
+		"required": required,
 	})
 }
 

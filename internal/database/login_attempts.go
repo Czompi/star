@@ -6,12 +6,14 @@ import (
 	"errors"
 	"time"
 
+	"github.com/tubblelive/star/internal/tampering"
 	"github.com/vinovest/sqlx"
 )
 
 var ErrLoginLocked = errors.New("the user has too many failed login attempts")
 
 type LoginAttempts struct {
+	tampering.Seal
 	UserID          string     `json:"user_id" db:"user_id"`
 	Attempts        int        `json:"attempts"`
 	LastAttemptAt   time.Time  `json:"last_attempt_at" db:"last_attempt_at"`
@@ -25,13 +27,26 @@ type LockoutPolicy struct {
 	Duration  time.Duration
 }
 
+func (attempts *LoginAttempts) SealTable() string {
+	return "login_attempts"
+}
+
+func (attempts *LoginAttempts) SealID() string {
+	return attempts.UserID
+}
+
+func (attempts *LoginAttempts) SealKey() string {
+	return "user_id"
+}
+
 func (attempts *LoginAttempts) IsLocked() bool {
 	return attempts.LockedUntil != nil && attempts.LockedUntil.After(time.Now())
 }
 
 func (db *Database) GetLoginAttempts(ctx context.Context, userID string) (*LoginAttempts, error) {
-	attempts, err := sqlx.OneContext[LoginAttempts](
+	attempts, err := one[LoginAttempts](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM login_attempts WHERE user_id = $1`,
 		userID,
@@ -55,28 +70,11 @@ func (db *Database) ReserveLoginAttempt(ctx context.Context, userID string, poli
 	defer tx.Rollback()
 
 	now := time.Now()
+	current, err := db.lockLoginAttempts(ctx, tx, userID)
 
-	_, err = tx.ExecContext(
-		ctx,
-		`
-		INSERT INTO login_attempts (user_id, attempts, last_attempt_at, window_started_at)
-		VALUES ($1, 0, $2, $2)
-		ON CONFLICT (user_id) DO NOTHING
-		`,
-		userID,
-		now,
-	)
-
-	if err != nil {
-		return nil, err
+	if errors.Is(err, sql.ErrNoRows) {
+		current, err = db.startLoginAttempts(ctx, tx, userID, now)
 	}
-
-	current, err := sqlx.OneContext[LoginAttempts](
-		ctx,
-		tx,
-		`SELECT * FROM login_attempts WHERE user_id = $1 FOR UPDATE`,
-		userID,
-	)
 
 	if err != nil {
 		return nil, err
@@ -105,14 +103,16 @@ func (db *Database) ReserveLoginAttempt(ctx context.Context, userID string, poli
 		next.LockedUntil = new(now.Add(policy.Duration))
 	}
 
-	_, err = tx.ExecContext(
+	_, err = sealedUpdate[LoginAttempts](
 		ctx,
+		db,
+		tx,
+		[]string{userID},
 		`
 		UPDATE login_attempts
-		SET attempts = $2, last_attempt_at = $3, window_started_at = $4, locked_until = $5
-		WHERE user_id = $1
+		SET attempts = $1, last_attempt_at = $2, window_started_at = $3, locked_until = $4
+		WHERE user_id = ANY($5)
 		`,
-		userID,
 		next.Attempts,
 		next.LastAttemptAt,
 		next.WindowStartedAt,
@@ -126,15 +126,53 @@ func (db *Database) ReserveLoginAttempt(ctx context.Context, userID string, poli
 	return &next, tx.Commit()
 }
 
-func (db *Database) ReleaseLoginAttempt(ctx context.Context, userID string) error {
-	_, err := db.DB().ExecContext(
+func (db *Database) lockLoginAttempts(ctx context.Context, tx sqlx.ExtContext, userID string) (LoginAttempts, error) {
+	return one[LoginAttempts](
 		ctx,
+		db,
+		tx,
+		`SELECT * FROM login_attempts WHERE user_id = $1 FOR UPDATE`,
+		userID,
+	)
+}
+
+func (db *Database) startLoginAttempts(ctx context.Context, tx sqlx.ExtContext, userID string, now time.Time) (LoginAttempts, error) {
+	if _, err := tx.ExecContext(ctx, `DELETE FROM login_attempts WHERE user_id = $1`, userID); err != nil {
+		return LoginAttempts{}, err
+	}
+
+	err := sealedInsert[LoginAttempts](
+		ctx,
+		db,
+		tx,
+		userID,
+		`
+		INSERT INTO login_attempts (user_id, attempts, last_attempt_at, window_started_at)
+		VALUES ($1, 0, $2, $2)
+		ON CONFLICT (user_id) DO NOTHING
+		`,
+		userID,
+		now,
+	)
+
+	if err != nil {
+		return LoginAttempts{}, err
+	}
+
+	return db.lockLoginAttempts(ctx, tx, userID)
+}
+
+func (db *Database) ReleaseLoginAttempt(ctx context.Context, userID string) error {
+	_, err := sealedUpdate[LoginAttempts](
+		ctx,
+		db,
+		db.DB(),
+		[]string{userID},
 		`
 		UPDATE login_attempts
 		SET attempts = GREATEST(attempts - 1, 0), locked_until = NULL
-		WHERE user_id = $1
+		WHERE user_id = ANY($1)
 		`,
-		userID,
 	)
 
 	return err

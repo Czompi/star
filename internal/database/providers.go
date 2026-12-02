@@ -8,13 +8,13 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"github.com/tubblelive/star/internal/cryptography"
-	"github.com/vinovest/sqlx"
+	"github.com/tubblelive/star/internal/tampering"
 )
 
 const ProviderKey = "prov"
 
 type Provider struct {
+	tampering.Seal
 	ID               string         `json:"id"`
 	Name             string         `json:"name"`
 	Icon             string         `json:"icon"`
@@ -31,9 +31,28 @@ type Provider struct {
 	CreatedAt        time.Time      `json:"created_at" db:"created_at"`
 }
 
+func (p *Provider) SealTable() string {
+	return "providers"
+}
+
+func (p *Provider) SealID() string {
+	return p.ID
+}
+
+func (db *Database) decryptProvider(provider *Provider) error {
+	clientSecret, err := db.config.Keys.Decrypt(provider.ClientSecret, "providers", "client_secret", provider.ID)
+	if err != nil {
+		return err
+	}
+
+	provider.ClientSecret = clientSecret
+	return nil
+}
+
 func (db *Database) GetProviders(ctx context.Context) []Provider {
 	providers, err := list[Provider](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM providers ORDER BY display_order, created_at`,
 	)
@@ -45,8 +64,8 @@ func (db *Database) GetProviders(ctx context.Context) []Provider {
 		return []Provider{}
 	}
 
-	for idx, provider := range providers {
-		if providers[idx].ClientSecret, err = cryptography.DecryptAES(provider.ClientSecret, db.config.AppToken); err != nil {
+	for idx := range providers {
+		if err := db.decryptProvider(&providers[idx]); err != nil {
 			slog.Error("failed to decrypt provider client secret", "err", err)
 			return []Provider{}
 		}
@@ -56,8 +75,9 @@ func (db *Database) GetProviders(ctx context.Context) []Provider {
 }
 
 func (db *Database) GetProviderByID(ctx context.Context, id string) *Provider {
-	provider, err := sqlx.OneContext[Provider](
+	provider, err := one[Provider](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM providers WHERE id = $1 LIMIT 1`,
 		id,
@@ -70,7 +90,7 @@ func (db *Database) GetProviderByID(ctx context.Context, id string) *Provider {
 		return nil
 	}
 
-	if provider.ClientSecret, err = cryptography.DecryptAES(provider.ClientSecret, db.config.AppToken); err != nil {
+	if err := db.decryptProvider(&provider); err != nil {
 		slog.Error("failed to decrypt provider client secret", "err", err)
 		return nil
 	}
@@ -79,8 +99,9 @@ func (db *Database) GetProviderByID(ctx context.Context, id string) *Provider {
 }
 
 func (db *Database) GetProviderByName(ctx context.Context, name string) *Provider {
-	provider, err := sqlx.OneContext[Provider](
+	provider, err := one[Provider](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM providers WHERE name = $1 LIMIT 1`,
 		name,
@@ -93,7 +114,7 @@ func (db *Database) GetProviderByName(ctx context.Context, name string) *Provide
 		return nil
 	}
 
-	if provider.ClientSecret, err = cryptography.DecryptAES(provider.ClientSecret, db.config.AppToken); err != nil {
+	if err := db.decryptProvider(&provider); err != nil {
 		slog.Error("failed to decrypt provider client secret", "err", err)
 		return nil
 	}
@@ -102,13 +123,16 @@ func (db *Database) GetProviderByName(ctx context.Context, name string) *Provide
 }
 
 func (db *Database) CreateProvider(ctx context.Context, provider *Provider) error {
-	clientSecret, err := cryptography.EncryptAES(provider.ClientSecret, db.config.AppToken)
+	clientSecret, err := db.config.Keys.Encrypt(provider.ClientSecret, "providers", "client_secret", provider.ID)
 	if err != nil {
 		return err
 	}
 
-	_, err = db.DB().ExecContext(
+	return sealedInsert[Provider](
 		ctx,
+		db,
+		db.DB(),
+		provider.ID,
 		`
 		INSERT INTO providers (
 			id, name, icon, display_order, client_id, client_secret,
@@ -131,27 +155,27 @@ func (db *Database) CreateProvider(ctx context.Context, provider *Provider) erro
 		provider.Enabled,
 		provider.CreatedAt,
 	)
-
-	return err
 }
 
 func (db *Database) UpdateProvider(ctx context.Context, provider *Provider) error {
-	clientSecret, err := cryptography.EncryptAES(provider.ClientSecret, db.config.AppToken)
+	clientSecret, err := db.config.Keys.Encrypt(provider.ClientSecret, "providers", "client_secret", provider.ID)
 	if err != nil {
 		return err
 	}
 
-	_, err = db.DB().ExecContext(
+	_, err = sealedUpdate[Provider](
 		ctx,
+		db,
+		db.DB(),
+		[]string{provider.ID},
 		`
 		UPDATE providers
-		SET name = $2, icon = $3, display_order = $4, client_id = $5,
-		client_secret = $6, scopes = $7, oidc_url = $8,
-		authorization_url = $9, token_url = $10, userinfo_url = $11,
-		trust_email = $12, enabled = $13
-		WHERE id = $1
+		SET name = $1, icon = $2, display_order = $3, client_id = $4,
+		client_secret = $5, scopes = $6, oidc_url = $7,
+		authorization_url = $8, token_url = $9, userinfo_url = $10,
+		trust_email = $11, enabled = $12
+		WHERE id = ANY($13)
 		`,
-		provider.ID,
 		provider.Name,
 		provider.Icon,
 		provider.Order,

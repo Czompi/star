@@ -13,6 +13,7 @@ import (
 	"github.com/tubblelive/star/internal/cryptography"
 	"github.com/tubblelive/star/internal/database"
 	"github.com/tubblelive/star/internal/database/models"
+	"github.com/tubblelive/star/internal/mfa"
 	"github.com/tubblelive/star/internal/openid"
 	"github.com/tubblelive/star/internal/permission"
 	"github.com/tubblelive/star/internal/server/common"
@@ -186,7 +187,7 @@ func createApplication(ctx fiber.Ctx) error {
 		ClientID:         clientId,
 		Internal:         false,
 		Consent:          database.ApplicationConsentDefault,
-		TokenDuration:    models.Seconds(time.Hour),
+		TokenDuration:    models.Seconds(time.Minute * 5),
 		SessionDuration:  models.Seconds(time.Hour * 24 * 7),
 		RedirectURIs:     pq.StringArray{},
 		DevelopmentMode:  false,
@@ -657,6 +658,10 @@ func createAppAuthorization(ctx fiber.Ctx) error {
 
 	if !star.Database.UserCanAccessApplication(ctx, subject.ID, application) {
 		return fiber.NewError(403, "application_access_denied")
+	}
+
+	if err := mfa.RequireEnrollment(ctx, star, subject.ID); err != nil {
+		return err
 	}
 
 	challenge := ""

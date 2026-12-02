@@ -122,7 +122,7 @@ func beginProviderAuthorization(
 		return "", err
 	}
 
-	sealed, err := cryptography.EncryptAES(string(encoded), star.Config.AppToken)
+	sealed, err := star.Config.Keys.Encrypt(string(encoded), "federation", "star_provider_login")
 	if err != nil {
 		return "", err
 	}
@@ -149,7 +149,7 @@ func readProviderLoginState(ctx fiber.Ctx, star *state.StarServer) (*types.Provi
 		return nil, errors.New("missing provider login cookie")
 	}
 
-	decrypted, err := cryptography.DecryptAES(sealed, star.Config.AppToken)
+	decrypted, err := star.Config.Keys.DecryptClient(sealed, "federation", "star_provider_login")
 	if err != nil {
 		return nil, err
 	}

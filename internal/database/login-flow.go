@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/tubblelive/star/internal/cryptography"
 	"github.com/tubblelive/star/internal/database/models"
 	"github.com/tubblelive/star/internal/password"
+	"github.com/tubblelive/star/internal/tampering"
 	"github.com/vinovest/sqlx"
 )
 
@@ -24,12 +26,14 @@ const (
 	StageMFARequired LoginFlowStage = "mfa_required"
 	// Set when the user is required to change their password before being authenticated
 	StagePasswordChange LoginFlowStage = "pass_change"
-	StageBirthday       LoginFlowStage = "birthday"
+	// Set when the user needs to set their birthday
+	StageBirthday LoginFlowStage = "birthday"
 	// Set when the user has signed in through an external provider and is waiting for the frontend to claim the flow
 	StageProvider LoginFlowStage = "provider"
 )
 
 type LoginFlow struct {
+	tampering.Seal
 	ID        string         `json:"id"`
 	UserID    string         `json:"user_id" db:"user_id"`
 	AccountID *string        `json:"account_id" db:"account_id"`
@@ -39,13 +43,24 @@ type LoginFlow struct {
 	CreatedAt time.Time      `json:"created_at" db:"created_at"`
 }
 
+func (l *LoginFlow) SealTable() string {
+	return "login_flows"
+}
+
+func (l *LoginFlow) SealID() string {
+	return l.ID
+}
+
+func (l *LoginFlow) SealDisposable() {}
+
 func CreateLoginFlowToken() string {
 	return cryptography.CreateSecureString(48)
 }
 
 func (db *Database) GetLoginStageByID(ctx context.Context, id string) *LoginFlow {
-	loginFlow, err := sqlx.OneContext[LoginFlow](
+	loginFlow, err := one[LoginFlow](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM login_flows WHERE id = $1 LIMIT 1`,
 		id,
@@ -62,13 +77,12 @@ func (db *Database) GetLoginStageByID(ctx context.Context, id string) *LoginFlow
 }
 
 func (db *Database) GetLoginStageByToken(ctx context.Context, token string) *LoginFlow {
-	hashed := cryptography.HMAC(token, db.config.AppToken)
-
-	loginFlow, err := sqlx.OneContext[LoginFlow](
+	loginFlow, err := one[LoginFlow](
 		ctx,
+		db,
 		db.DB(),
-		`SELECT * FROM login_flows WHERE token = $1 LIMIT 1`,
-		hashed,
+		`SELECT * FROM login_flows WHERE token = ANY($1) LIMIT 1`,
+		pq.StringArray(db.config.Keys.Hashes(token)),
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -97,27 +111,34 @@ func (db *Database) DeleteLoginFlowByID(ctx context.Context, id string) (bool, e
 }
 
 func (db *Database) ReserveLoginFlowAttempt(ctx context.Context, id string) (int, bool, error) {
-	attempts, err := sqlx.OneContext[int](
-		ctx,
-		db.DB(),
-		`UPDATE login_flows SET attempts = attempts + 1 WHERE id = $1 AND attempts < 5 RETURNING attempts`,
-		id,
-	)
+	attempts := 0
 
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, false, nil
-	} else if err != nil {
-		return 0, false, err
-	}
+	err := db.transaction(ctx, db.DB(), func(tx sqlx.ExtContext) error {
+		reserved, err := sealedUpdate[LoginFlow](
+			ctx,
+			db,
+			tx,
+			[]string{id},
+			`UPDATE login_flows SET attempts = attempts + 1 WHERE attempts < 5 AND id = ANY($1)`,
+		)
 
-	return attempts, true, nil
+		if err != nil || reserved == 0 {
+			return err
+		}
+
+		attempts, err = one[int](ctx, db, tx, `SELECT attempts FROM login_flows WHERE id = $1`, id)
+		return err
+	})
+
+	return attempts, attempts > 0, err
 }
 
 func (db *Database) CreateLoginFlow(ctx context.Context, loginFlow *LoginFlow) error {
-	hashed := cryptography.HMAC(loginFlow.Token, db.config.AppToken)
-
-	_, err := db.DB().ExecContext(
+	return sealedInsert[LoginFlow](
 		ctx,
+		db,
+		db.DB(),
+		loginFlow.ID,
 		`
 		INSERT INTO login_flows (
 			id, user_id, account_id, token, stage, created_at
@@ -126,23 +147,23 @@ func (db *Database) CreateLoginFlow(ctx context.Context, loginFlow *LoginFlow) e
 		loginFlow.ID,
 		loginFlow.UserID,
 		loginFlow.AccountID,
-		hashed,
+		db.config.Keys.Hash(loginFlow.Token),
 		loginFlow.Stage,
 		loginFlow.CreatedAt,
 	)
-
-	return err
 }
 
 func (db *Database) UpdateLoginFlow(ctx context.Context, loginFlow *LoginFlow) error {
-	_, err := db.DB().ExecContext(
+	_, err := sealedUpdate[LoginFlow](
 		ctx,
+		db,
+		db.DB(),
+		[]string{loginFlow.ID},
 		`
 		UPDATE login_flows
-		SET stage = $2
-		WHERE id = $1
+		SET stage = $1
+		WHERE id = ANY($2)
 		`,
-		loginFlow.ID,
 		loginFlow.Stage,
 	)
 
@@ -161,23 +182,38 @@ func (db *Database) CompleteRequiredPasswordChange(ctx context.Context, loginFlo
 		return false, err
 	}
 
-	updated, err := tx.ExecContext(
+	accounts, err := list[Account](
 		ctx,
-		`
-		UPDATE accounts
-		SET password = $2, password_alg = $3, password_change_required = FALSE
-		WHERE user_id = $1 AND type = 'internal' AND password_change_required
-		`,
+		db,
+		tx,
+		`SELECT * FROM accounts WHERE user_id = $1 AND type = 'internal' AND password_change_required`,
 		loginFlow.UserID,
-		hashed,
-		alg,
 	)
 
 	if err != nil {
 		return false, err
 	}
 
-	if affected, err := updated.RowsAffected(); err != nil || affected == 0 {
+	accountIDs := make([]string, len(accounts))
+	for idx, account := range accounts {
+		accountIDs[idx] = account.ID
+	}
+
+	affected, err := sealedUpdate[Account](
+		ctx,
+		db,
+		tx,
+		accountIDs,
+		`
+		UPDATE accounts
+		SET password = $1, password_alg = $2, password_change_required = FALSE
+		WHERE password_change_required AND id = ANY($3)
+		`,
+		hashed,
+		alg,
+	)
+
+	if err != nil || affected == 0 {
 		return false, err
 	}
 
@@ -200,18 +236,16 @@ func (db *Database) CompleteRequiredBirthday(ctx context.Context, loginFlow *Log
 		return false, err
 	}
 
-	updated, err := tx.ExecContext(
+	affected, err := sealedUpdate[User](
 		ctx,
-		`UPDATE users SET birthday = $2 WHERE id = $1 AND birthday IS NULL`,
-		loginFlow.UserID,
+		db,
+		tx,
+		[]string{loginFlow.UserID},
+		`UPDATE users SET birthday = $1 WHERE birthday IS NULL AND id = ANY($2)`,
 		birthday,
 	)
 
-	if err != nil {
-		return false, err
-	}
-
-	if affected, err := updated.RowsAffected(); err != nil || affected == 0 {
+	if err != nil || affected == 0 {
 		return false, err
 	}
 
@@ -249,7 +283,7 @@ func (db *Database) DeleteDeadLoginFlows(ctx context.Context) (int64, error) {
 }
 
 func (db *Database) GetLoginFlowCount(ctx context.Context) (int, error) {
-	count, err := sqlx.OneContext[int](ctx, db.DB(), `SELECT COUNT(*) FROM login_flows`)
+	count, err := one[int](ctx, db, db.DB(), `SELECT COUNT(*) FROM login_flows`)
 
 	if err != nil {
 		return 0, err
@@ -261,6 +295,7 @@ func (db *Database) GetLoginFlowCount(ctx context.Context) (int, error) {
 func (db *Database) GetLoginFlowsByUserID(ctx context.Context, userID string) []LoginFlow {
 	loginFlows, err := list[LoginFlow](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM login_flows WHERE user_id = $1 ORDER BY created_at DESC`,
 		userID,

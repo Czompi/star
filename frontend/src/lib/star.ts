@@ -1116,9 +1116,12 @@ export const getSecurityAlerts = async (
     .catch(() => [] as SecurityAlert[]);
 };
 
-export const resolveSecurityAlert = async (id: string) => {
+export const resolveSecurityAlert = async (
+  id: string,
+  action: "resolve" | "trust" | "discard" = "resolve",
+) => {
   return api
-    .post(`api/alert/${encodeURIComponent(id)}/resolve`)
+    .post(`api/alert/${encodeURIComponent(id)}/${action}`)
     .json<SecurityAlert>()
     .catch(orError);
 };
@@ -1407,6 +1410,7 @@ export interface ServerSettings {
   lockout_threshold: number;
   lockout_window_minutes: number;
   lockout_duration_minutes: number;
+  require_admin_mfa: boolean;
 }
 
 export interface UpdateServerSettingsRequest {
@@ -1433,6 +1437,7 @@ export interface UpdateServerSettingsRequest {
   lockout_threshold?: number;
   lockout_window_minutes?: number;
   lockout_duration_minutes?: number;
+  require_admin_mfa?: boolean;
 }
 
 export interface TestEmailResponse {
@@ -1513,6 +1518,7 @@ export type LoginResponse =
 
 export interface MfaFactorsResponse {
   factors: MFAMethod[];
+  required: boolean;
 }
 
 export interface PasskeyChallenge<T> {

@@ -48,10 +48,26 @@ func PrepareServer() *state.StarServer {
 		return nil
 	}
 
-	if err := database.Migrate(db); err != nil {
+	db.WarnInsecureRole(context.Background())
+
+	preflight, err := db.PrepareIntegrity(context.Background())
+	if err != nil {
+		slog.Error("refusing to start, the database failed its integrity checks", "err", err)
+		return nil
+	}
+
+	migrated, err := database.Migrate(db)
+	if err != nil {
 		slog.Error("failed to migrate database", "err", err)
 		return nil
 	}
+
+	if err := db.EnsureIntegrity(context.Background(), migrated, preflight); err != nil {
+		slog.Error("failed to verify database integrity", "err", err)
+		return nil
+	}
+
+	go db.Reencrypt(context.Background())
 
 	relyingParty, err := passkey.NewRelyingParty(config)
 	if err != nil {

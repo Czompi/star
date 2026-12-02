@@ -1,7 +1,6 @@
 package oauth
 
 import (
-	"crypto/subtle"
 	"encoding/base64"
 	"errors"
 	"net/url"
@@ -78,8 +77,7 @@ func authenticateClient(ctx fiber.Ctx, form url.Values) (*database.Application, 
 			return nil, false, invalidClient(ctx, usedBasic, "Client authentication failed")
 		}
 
-		hashed := star.Database.HashApplicationSecret(clientSecret)
-		if subtle.ConstantTimeCompare([]byte(*application.ClientSecret), []byte(hashed)) != 1 {
+		if !star.Database.VerifyApplicationSecret(ctx, application, clientSecret) {
 			return nil, false, invalidClient(ctx, usedBasic, "Client authentication failed")
 		}
 	} else if clientSecret != "" {

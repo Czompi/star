@@ -10,6 +10,7 @@ import (
 	"github.com/tubblelive/star/internal/birthday"
 	"github.com/tubblelive/star/internal/cache"
 	"github.com/tubblelive/star/internal/database"
+	"github.com/tubblelive/star/internal/mfa"
 	"github.com/tubblelive/star/internal/openid"
 	"github.com/tubblelive/star/internal/security"
 	"github.com/tubblelive/star/internal/server/common"
@@ -51,6 +52,12 @@ func redeemGrant(ctx fiber.Ctx, application *database.Application, grant *issued
 		return writeTokenError(ctx, 400, Oauth2ErrorInvalidGrant, "The user this "+grant.label+" was issued for can not access this application")
 	}
 
+	if required, err := mfa.IsEnrollmentRequired(ctx, star, user.ID); err != nil {
+		return err
+	} else if required {
+		return writeTokenError(ctx, 400, Oauth2ErrorInvalidGrant, "The user this "+grant.label+" was issued for must set up multi-factor authentication")
+	}
+
 	resolution := openid.ResolveScopes(ctx, star.Database, application, grant.scopes)
 	if len(resolution.Granted) == 0 {
 		return writeTokenError(ctx, 400, Oauth2ErrorInvalidScope, "None of the scopes granted by this "+grant.label+" are available anymore")
@@ -69,6 +76,8 @@ func redeemGrant(ctx fiber.Ctx, application *database.Application, grant *issued
 
 	if errors.Is(err, session.ErrUserSuspended) {
 		return writeTokenError(ctx, 400, Oauth2ErrorInvalidGrant, "The user this "+grant.label+" was issued for is suspended")
+	} else if errors.Is(err, session.ErrUserUnderReview) {
+		return writeTokenError(ctx, 400, Oauth2ErrorInvalidGrant, "The user this "+grant.label+" was issued for is pending an administrator review")
 	} else if errors.Is(err, session.ErrServiceAccount) {
 		return writeTokenError(ctx, 400, Oauth2ErrorInvalidGrant, "The user this "+grant.label+" was issued for is a service account")
 	} else if errors.Is(err, birthday.ErrAgeRestricted) {

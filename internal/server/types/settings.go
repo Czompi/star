@@ -35,6 +35,7 @@ type UpdateSettingsRequest struct {
 	LockoutThreshold       *int                           `json:"lockout_threshold" validate:"omitempty,min=3,max=100"`
 	LockoutWindowMinutes   *int                           `json:"lockout_window_minutes" validate:"omitempty,min=1,max=1440"`
 	LockoutDurationMinutes *int                           `json:"lockout_duration_minutes" validate:"omitempty,min=1,max=1440"`
+	RequireAdminMFA        *bool                          `json:"require_admin_mfa"`
 }
 
 type TestCaptchaRequest struct {

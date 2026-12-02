@@ -9,13 +9,14 @@ import (
 	"slices"
 	"time"
 
-	"github.com/tubblelive/star/internal/cryptography"
+	"github.com/tubblelive/star/internal/tampering"
 	"github.com/vinovest/sqlx"
 )
 
 const EmailKey = "email"
 
 type UserEmail struct {
+	tampering.Seal
 	ID            string     `json:"id"`
 	UserID        string     `json:"user_id" db:"user_id"`
 	Email         string     `json:"email"`
@@ -28,6 +29,14 @@ type UserEmail struct {
 	CreatedAt     time.Time  `json:"created_at" db:"created_at"`
 }
 
+func (e *UserEmail) SealTable() string {
+	return "user_emails"
+}
+
+func (e *UserEmail) SealID() string {
+	return e.ID
+}
+
 func (e *UserEmail) Trusted() bool {
 	return e.Verified && !e.SelfAsserted
 }
@@ -35,6 +44,7 @@ func (e *UserEmail) Trusted() bool {
 func (db *Database) GetEmailsByUserID(ctx context.Context, userID string) []UserEmail {
 	emails, err := list[UserEmail](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM user_emails WHERE user_id = $1 ORDER BY created_at DESC`,
 		userID,
@@ -51,8 +61,9 @@ func (db *Database) GetEmailsByUserID(ctx context.Context, userID string) []User
 }
 
 func (db *Database) GetEmailByID(ctx context.Context, id string) *UserEmail {
-	userEmail, err := sqlx.OneContext[UserEmail](
+	userEmail, err := one[UserEmail](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM user_emails WHERE id = $1 LIMIT 1`,
 		id,
@@ -69,8 +80,9 @@ func (db *Database) GetEmailByID(ctx context.Context, id string) *UserEmail {
 }
 
 func (db *Database) GetEmailByName(ctx context.Context, email string) *UserEmail {
-	userEmail, err := sqlx.OneContext[UserEmail](
+	userEmail, err := one[UserEmail](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM user_emails WHERE LOWER(email) = LOWER($1) ORDER BY verified DESC, created_at DESC LIMIT 1`,
 		email,
@@ -90,9 +102,12 @@ func (db *Database) CreateEmail(ctx context.Context, email *UserEmail) error {
 	return duplicate(db.insertEmail(ctx, db.DB(), email))
 }
 
-func (db *Database) insertEmail(ctx context.Context, execer sqlx.ExecerContext, email *UserEmail) error {
-	_, err := execer.ExecContext(
+func (db *Database) insertEmail(ctx context.Context, execer sqlx.ExtContext, email *UserEmail) error {
+	err := sealedInsert[UserEmail](
 		ctx,
+		db,
+		execer,
+		email.ID,
 		`
 		INSERT INTO user_emails (id, user_id, email, created_at, code, code_expires_at, verified, preferred, self_asserted)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
@@ -101,7 +116,7 @@ func (db *Database) insertEmail(ctx context.Context, execer sqlx.ExecerContext, 
 		email.UserID,
 		email.Email,
 		email.CreatedAt,
-		cryptography.HMAC(email.Code, db.config.AppToken),
+		db.config.Keys.Hash(email.Code),
 		time.Now().Add(time.Minute*15),
 		email.Verified,
 		email.Primary,
@@ -115,7 +130,7 @@ func (db *Database) insertEmail(ctx context.Context, execer sqlx.ExecerContext, 
 	return db.deletePendingEmails(ctx, execer, email.ID, email.Email)
 }
 
-func (db *Database) deletePendingEmails(ctx context.Context, execer sqlx.ExecerContext, verifiedID string, email string) error {
+func (db *Database) deletePendingEmails(ctx context.Context, execer sqlx.ExtContext, verifiedID string, email string) error {
 	_, err := execer.ExecContext(
 		ctx,
 		`DELETE FROM user_emails WHERE LOWER(email) = LOWER($1) AND verified = FALSE AND id != $2`,
@@ -127,24 +142,21 @@ func (db *Database) deletePendingEmails(ctx context.Context, execer sqlx.ExecerC
 }
 
 func (db *Database) ResetEmailCode(ctx context.Context, id string, code string) (bool, error) {
-	result, err := db.DB().ExecContext(
+	updated, err := sealedUpdate[UserEmail](
 		ctx,
+		db,
+		db.DB(),
+		[]string{id},
 		`
 		UPDATE user_emails
-		SET code = $2, code_expires_at = $3, code_attempts = 0
-		WHERE id = $1 AND verified = FALSE AND (code_expires_at IS NULL OR code_expires_at < $4)
+		SET code = $1, code_expires_at = $2, code_attempts = 0
+		WHERE verified = FALSE AND (code_expires_at IS NULL OR code_expires_at < $3) AND id = ANY($4)
 		`,
-		id,
-		cryptography.HMAC(code, db.config.AppToken),
+		db.config.Keys.Hash(code),
 		time.Now().Add(time.Minute*15),
 		time.Now().Add(time.Minute*14),
 	)
 
-	if err != nil {
-		return false, err
-	}
-
-	updated, err := result.RowsAffected()
 	return updated > 0, err
 }
 
@@ -160,12 +172,12 @@ func (db *Database) VerifyEmailCode(ctx context.Context, email string, code stri
 
 	candidates, err := list[UserEmail](
 		ctx,
+		db,
 		tx,
 		`
-		UPDATE user_emails
-		SET code_attempts = code_attempts + 1
+		SELECT * FROM user_emails
 		WHERE LOWER(email) = LOWER($1) AND verified = FALSE AND code_expires_at > $2 AND code_attempts < 5
-		RETURNING *
+		FOR UPDATE
 		`,
 		email,
 		time.Now(),
@@ -175,9 +187,16 @@ func (db *Database) VerifyEmailCode(ctx context.Context, email string, code stri
 		return false, err
 	}
 
-	hashed := cryptography.HMAC(code, db.config.AppToken)
+	_, err = sealedUpdate[UserEmail](ctx, db, tx, idsOf(candidates), `UPDATE user_emails SET code_attempts = code_attempts + 1 WHERE id = ANY($1)`)
+	if err != nil {
+		return false, err
+	}
+
+	hashes := db.config.Keys.Hashes(code)
 	index := slices.IndexFunc(candidates, func(candidate UserEmail) bool {
-		return subtle.ConstantTimeCompare([]byte(candidate.Code), []byte(hashed)) == 1
+		return slices.ContainsFunc(hashes, func(hashed string) bool {
+			return subtle.ConstantTimeCompare([]byte(candidate.Code), []byte(hashed)) == 1
+		})
 	})
 
 	if index == -1 {
@@ -186,10 +205,11 @@ func (db *Database) VerifyEmailCode(ctx context.Context, email string, code stri
 
 	candidate := candidates[index]
 	if requesterID == nil || *requesterID != candidate.UserID {
-		established, err := sqlx.OneContext[bool](
+		established, err := list[UserEmail](
 			ctx,
+			db,
 			tx,
-			`SELECT EXISTS (SELECT 1 FROM user_emails WHERE user_id = $1 AND id <> $2 AND verified = TRUE)`,
+			`SELECT * FROM user_emails WHERE user_id = $1 AND id <> $2 AND verified = TRUE`,
 			candidate.UserID,
 			candidate.ID,
 		)
@@ -198,7 +218,7 @@ func (db *Database) VerifyEmailCode(ctx context.Context, email string, code stri
 			return false, err
 		}
 
-		if established {
+		if len(established) > 0 {
 			if err := tx.Commit(); err != nil {
 				return false, err
 			}
@@ -207,24 +227,21 @@ func (db *Database) VerifyEmailCode(ctx context.Context, email string, code stri
 		}
 	}
 
-	result, err := tx.ExecContext(
+	verified, err := sealedUpdate[UserEmail](
 		ctx,
+		db,
+		tx,
+		[]string{candidate.ID},
 		`
 		UPDATE user_emails
 		SET verified = TRUE, code_expires_at = NULL
-		WHERE id = $1 AND NOT EXISTS (
-			SELECT 1 FROM user_emails WHERE LOWER(email) = LOWER($2) AND verified = TRUE
-		)
+		WHERE NOT EXISTS (
+			SELECT 1 FROM user_emails WHERE LOWER(email) = LOWER($1) AND verified = TRUE
+		) AND id = ANY($2)
 		`,
-		candidate.ID,
 		email,
 	)
 
-	if err != nil {
-		return false, err
-	}
-
-	verified, err := result.RowsAffected()
 	if err != nil {
 		return false, err
 	} else if verified == 0 {
@@ -254,8 +271,9 @@ func (db *Database) DeleteEmail(ctx context.Context, id string) (bool, error) {
 }
 
 func (db *Database) GetPrimaryEmail(ctx context.Context, userID string) *UserEmail {
-	email, err := sqlx.OneContext[UserEmail](
+	email, err := one[UserEmail](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM user_emails WHERE user_id = $1 AND preferred = TRUE LIMIT 1`,
 		userID,
@@ -279,9 +297,11 @@ func (db *Database) SetPrimaryEmail(ctx context.Context, userID string, emailID 
 
 	defer tx.Rollback()
 
-	_, err = tx.ExecContext(
+	preferred, err := list[UserEmail](
 		ctx,
-		`UPDATE user_emails SET preferred = FALSE WHERE user_id = $1 AND preferred = TRUE`,
+		db,
+		tx,
+		`SELECT * FROM user_emails WHERE user_id = $1 AND preferred = TRUE FOR UPDATE`,
 		userID,
 	)
 
@@ -289,18 +309,20 @@ func (db *Database) SetPrimaryEmail(ctx context.Context, userID string, emailID 
 		return false, err
 	}
 
-	result, err := tx.ExecContext(
-		ctx,
-		`UPDATE user_emails SET preferred = TRUE WHERE id = $1 AND user_id = $2 AND verified = TRUE`,
-		emailID,
-		userID,
-	)
-
+	_, err = sealedUpdate[UserEmail](ctx, db, tx, idsOf(preferred), `UPDATE user_emails SET preferred = FALSE WHERE id = ANY($1)`)
 	if err != nil {
 		return false, err
 	}
 
-	updated, err := result.RowsAffected()
+	updated, err := sealedUpdate[UserEmail](
+		ctx,
+		db,
+		tx,
+		[]string{emailID},
+		`UPDATE user_emails SET preferred = TRUE WHERE user_id = $1 AND verified = TRUE AND id = ANY($2)`,
+		userID,
+	)
+
 	if err != nil || updated == 0 {
 		return false, err
 	}
@@ -309,8 +331,9 @@ func (db *Database) SetPrimaryEmail(ctx context.Context, userID string, emailID 
 }
 
 func (db *Database) EmailClaimed(ctx context.Context, email string) bool {
-	exists, err := sqlx.OneContext[bool](
+	exists, err := one[bool](
 		ctx,
+		db,
 		db.DB(),
 		`
 		SELECT EXISTS(

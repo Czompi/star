@@ -7,14 +7,17 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/tubblelive/star/internal/cryptography"
 	"github.com/tubblelive/star/internal/password"
+	"github.com/tubblelive/star/internal/tampering"
 	"github.com/vinovest/sqlx"
 )
 
 const PasswordResetKey = "pwr"
 
 type PasswordReset struct {
+	tampering.Seal
 	ID        string    `json:"id"`
 	UserID    string    `json:"user_id" db:"user_id"`
 	Token     string    `json:"-"`
@@ -22,18 +25,27 @@ type PasswordReset struct {
 	CreatedAt time.Time `json:"created_at" db:"created_at"`
 }
 
+func (r *PasswordReset) SealTable() string {
+	return "password_resets"
+}
+
+func (r *PasswordReset) SealID() string {
+	return r.ID
+}
+
+func (r *PasswordReset) SealDisposable() {}
+
 func CreatePasswordResetToken() string {
 	return cryptography.CreateSecureString(48)
 }
 
 func (db *Database) GetPasswordResetByToken(ctx context.Context, token string) *PasswordReset {
-	hashed := cryptography.HMAC(token, db.config.AppToken)
-
-	reset, err := sqlx.OneContext[PasswordReset](
+	reset, err := one[PasswordReset](
 		ctx,
+		db,
 		db.DB(),
-		`SELECT * FROM password_resets WHERE token = $1 AND expires_at > $2 LIMIT 1`,
-		hashed,
+		`SELECT * FROM password_resets WHERE token = ANY($1) AND expires_at > $2 LIMIT 1`,
+		pq.StringArray(db.config.Keys.Hashes(token)),
 		time.Now(),
 	)
 
@@ -48,28 +60,37 @@ func (db *Database) GetPasswordResetByToken(ctx context.Context, token string) *
 }
 
 func (db *Database) IssuePasswordReset(ctx context.Context, reset *PasswordReset) (bool, error) {
-	result, err := db.DB().ExecContext(
-		ctx,
-		`
-		INSERT INTO password_resets (id, user_id, token, expires_at, created_at)
-		VALUES ($1, $2, $3, $4, $5)
-		ON CONFLICT (user_id) DO UPDATE
-		SET id = EXCLUDED.id, token = EXCLUDED.token, expires_at = EXCLUDED.expires_at, created_at = EXCLUDED.created_at
-		WHERE password_resets.created_at < $6
-		`,
-		reset.ID,
-		reset.UserID,
-		cryptography.HMAC(reset.Token, db.config.AppToken),
-		reset.ExpiresAt,
-		reset.CreatedAt,
-		reset.CreatedAt.Add(-time.Minute),
-	)
+	var issued int64
 
-	if err != nil {
-		return false, err
-	}
+	err := db.transaction(ctx, db.DB(), func(tx sqlx.ExtContext) error {
+		result, err := tx.ExecContext(
+			ctx,
+			`
+			INSERT INTO password_resets (id, user_id, token, expires_at, created_at)
+			VALUES ($1, $2, $3, $4, $5)
+			ON CONFLICT (user_id) DO UPDATE
+			SET id = EXCLUDED.id, token = EXCLUDED.token, expires_at = EXCLUDED.expires_at, created_at = EXCLUDED.created_at
+			WHERE password_resets.created_at < $6
+			`,
+			reset.ID,
+			reset.UserID,
+			db.config.Keys.Hash(reset.Token),
+			reset.ExpiresAt,
+			reset.CreatedAt,
+			reset.CreatedAt.Add(-time.Minute),
+		)
 
-	issued, err := result.RowsAffected()
+		if err != nil {
+			return err
+		}
+
+		if issued, err = result.RowsAffected(); err != nil || issued == 0 {
+			return err
+		}
+
+		return reseal[PasswordReset](ctx, db, tx, []string{reset.ID}, nil)
+	})
+
 	return issued > 0, err
 }
 
@@ -96,19 +117,29 @@ func (db *Database) CompletePasswordReset(ctx context.Context, reset *PasswordRe
 		return false, err
 	}
 
-	updated, err := tx.ExecContext(
+	accounts, err := list[Account](
 		ctx,
-		`UPDATE accounts SET password = $2, password_alg = $3, password_change_required = FALSE WHERE user_id = $1 AND type = 'internal' AND password IS NOT NULL`,
+		db,
+		tx,
+		`SELECT * FROM accounts WHERE user_id = $1 AND type = 'internal' AND password IS NOT NULL FOR UPDATE`,
 		reset.UserID,
-		hashed,
-		alg,
 	)
 
 	if err != nil {
 		return false, err
 	}
 
-	if affected, err := updated.RowsAffected(); err != nil || affected == 0 {
+	updated, err := sealedUpdate[Account](
+		ctx,
+		db,
+		tx,
+		idsOf(accounts),
+		`UPDATE accounts SET password = $1, password_alg = $2, password_change_required = FALSE WHERE id = ANY($3)`,
+		hashed,
+		alg,
+	)
+
+	if err != nil || updated == 0 {
 		return false, err
 	}
 

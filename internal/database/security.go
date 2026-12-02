@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/tubblelive/star/internal/database/models"
-	"github.com/vinovest/sqlx"
+	"github.com/tubblelive/star/internal/tampering"
 )
 
 type SecurityAlertKind string
@@ -30,6 +30,7 @@ const (
 )
 
 type SecurityAlert struct {
+	tampering.Seal
 	ID          string                `json:"id"`
 	Kind        SecurityAlertKind     `json:"kind"`
 	Severity    SecurityAlertSeverity `json:"severity"`
@@ -42,9 +43,18 @@ type SecurityAlert struct {
 	ResolvedBy  *string               `json:"resolved_by" db:"resolved_by"`
 }
 
+func (s *SecurityAlert) SealTable() string {
+	return "security_alerts"
+}
+
+func (s *SecurityAlert) SealID() string {
+	return s.ID
+}
+
 func (db *Database) GetSecurityAlertByID(ctx context.Context, id string) *SecurityAlert {
-	securityAlert, err := sqlx.OneContext[SecurityAlert](
+	securityAlert, err := one[SecurityAlert](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM security_alerts WHERE id = $1 LIMIT 1`,
 		id,
@@ -63,6 +73,7 @@ func (db *Database) GetSecurityAlertByID(ctx context.Context, id string) *Securi
 func (db *Database) GetSecurityAlerts(ctx context.Context, unresolved bool, page int, perPage int) []SecurityAlert {
 	securityAlerts, err := list[SecurityAlert](
 		ctx,
+		db,
 		db.DB(),
 		`
 		SELECT * FROM security_alerts
@@ -86,29 +97,27 @@ func (db *Database) GetSecurityAlerts(ctx context.Context, unresolved bool, page
 }
 
 func (db *Database) ResolveSecurityAlert(ctx context.Context, id string, userID string) (bool, error) {
-	result, err := db.DB().ExecContext(
+	resolved, err := sealedUpdate[SecurityAlert](
 		ctx,
+		db,
+		db.DB(),
+		[]string{id},
 		`
 		UPDATE security_alerts
-		SET resolved_at = $2, resolved_by = $3
-		WHERE id = $1 AND resolved_at IS NULL
+		SET resolved_at = $1, resolved_by = $2
+		WHERE resolved_at IS NULL AND id = ANY($3)
 		`,
-		id,
 		time.Now(),
 		userID,
 	)
 
-	if err != nil {
-		return false, err
-	}
-
-	resolved, err := result.RowsAffected()
 	return resolved > 0, err
 }
 
 func (db *Database) GetSecurityAlertsByUserID(ctx context.Context, userID string) []SecurityAlert {
 	securityAlerts, err := list[SecurityAlert](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM security_alerts WHERE user_id = $1 ORDER BY created_at DESC`,
 		userID,
@@ -123,8 +132,11 @@ func (db *Database) GetSecurityAlertsByUserID(ctx context.Context, userID string
 }
 
 func (db *Database) CreateSecurityAlert(ctx context.Context, securityAlert *SecurityAlert) error {
-	_, err := db.DB().ExecContext(
+	return sealedInsert[SecurityAlert](
 		ctx,
+		db,
+		db.DB(),
+		securityAlert.ID,
 		`
 		INSERT INTO security_alerts (
 			id, kind, severity, message, data, user_id, application_id, created_at
@@ -139,12 +151,10 @@ func (db *Database) CreateSecurityAlert(ctx context.Context, securityAlert *Secu
 		securityAlert.Application,
 		securityAlert.CreatedAt,
 	)
-
-	return err
 }
 
 func (db *Database) CountUnresolvedSecurityAlerts(ctx context.Context) (int, error) {
-	count, err := sqlx.OneContext[int](ctx, db.DB(), `SELECT COUNT(*) FROM security_alerts WHERE resolved_at IS NULL`)
+	count, err := one[int](ctx, db, db.DB(), `SELECT COUNT(*) FROM security_alerts WHERE resolved_at IS NULL`)
 
 	if err != nil {
 		return 0, err

@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/go-jose/go-jose/v4"
-	"github.com/tubblelive/star/internal/cryptography"
+	"github.com/tubblelive/star/internal/tampering"
 	"github.com/vinovest/sqlx"
 )
 
@@ -46,6 +46,7 @@ func SignatureAlgorithms() []jose.SignatureAlgorithm {
 }
 
 type SigningKey struct {
+	tampering.Seal
 	ID         string           `json:"id"`
 	Status     SigningKeyStatus `json:"status"`
 	PublicKey  string           `json:"public_key" db:"public_key"`
@@ -53,6 +54,30 @@ type SigningKey struct {
 	Algorithm  KeyAlgorithm     `json:"algorithm" db:"algorithm"`
 	CreatedAt  time.Time        `json:"created_at" db:"created_at"`
 	ExpiresAt  *time.Time       `json:"expires_at" db:"expires_at"`
+}
+
+func (k *SigningKey) SealTable() string {
+	return "signing_keys"
+}
+
+func (k *SigningKey) SealID() string {
+	return k.ID
+}
+
+func (db *Database) decryptSigningKey(signingKey *SigningKey) error {
+	publicKey, err := db.config.Keys.Decrypt(signingKey.PublicKey, "signing_keys", "public_key", signingKey.ID)
+	if err != nil {
+		return fmt.Errorf("failed to decrypt public key: %w", err)
+	}
+
+	privateKey, err := db.config.Keys.Decrypt(signingKey.PrivateKey, "signing_keys", "private_key", signingKey.ID)
+	if err != nil {
+		return fmt.Errorf("failed to decrypt private key: %w", err)
+	}
+
+	signingKey.PublicKey = publicKey
+	signingKey.PrivateKey = privateKey
+	return nil
 }
 
 func (k *SigningKey) IsUsable() bool {
@@ -104,8 +129,9 @@ func (k *SigningKey) GetJWK() (jose.JSONWebKey, error) {
 }
 
 func (db *Database) GetSigningKeyByID(ctx context.Context, id string) *SigningKey {
-	signingKey, err := sqlx.OneContext[SigningKey](
+	signingKey, err := one[SigningKey](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM signing_keys WHERE id = $1 LIMIT 1`,
 		id,
@@ -118,13 +144,8 @@ func (db *Database) GetSigningKeyByID(ctx context.Context, id string) *SigningKe
 		return nil
 	}
 
-	if signingKey.PublicKey, err = cryptography.DecryptAES(signingKey.PublicKey, db.config.AppToken); err != nil {
-		slog.Error("failed to decrypt public key", "err", err)
-		return nil
-	}
-
-	if signingKey.PrivateKey, err = cryptography.DecryptAES(signingKey.PrivateKey, db.config.AppToken); err != nil {
-		slog.Error("failed to decrypt private key", "err", err)
+	if err := db.decryptSigningKey(&signingKey); err != nil {
+		slog.Error("failed to decrypt signing key", "err", err)
 		return nil
 	}
 
@@ -134,6 +155,7 @@ func (db *Database) GetSigningKeyByID(ctx context.Context, id string) *SigningKe
 func (db *Database) GetAllSigningKeys(ctx context.Context) []SigningKey {
 	signingKeys, err := list[SigningKey](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM signing_keys ORDER BY created_at ASC`,
 	)
@@ -145,14 +167,9 @@ func (db *Database) GetAllSigningKeys(ctx context.Context) []SigningKey {
 		return nil
 	}
 
-	for idx, signingKey := range signingKeys {
-		if signingKeys[idx].PublicKey, err = cryptography.DecryptAES(signingKey.PublicKey, db.config.AppToken); err != nil {
-			slog.Error("failed to decrypt public key", "err", err)
-			return nil
-		}
-
-		if signingKeys[idx].PrivateKey, err = cryptography.DecryptAES(signingKey.PrivateKey, db.config.AppToken); err != nil {
-			slog.Error("failed to decrypt private key", "err", err)
+	for idx := range signingKeys {
+		if err := db.decryptSigningKey(&signingKeys[idx]); err != nil {
+			slog.Error("failed to decrypt signing key", "err", err)
 			return nil
 		}
 	}
@@ -175,19 +192,22 @@ func (db *Database) CreateSigningKey(ctx context.Context, signingKey *SigningKey
 	return db.insertSigningKey(ctx, db.DB(), signingKey)
 }
 
-func (db *Database) insertSigningKey(ctx context.Context, executor sqlx.ExecerContext, signingKey *SigningKey) error {
-	encryptedPublicKey, err := cryptography.EncryptAES(signingKey.PublicKey, db.config.AppToken)
+func (db *Database) insertSigningKey(ctx context.Context, executor sqlx.ExtContext, signingKey *SigningKey) error {
+	encryptedPublicKey, err := db.config.Keys.Encrypt(signingKey.PublicKey, "signing_keys", "public_key", signingKey.ID)
 	if err != nil {
 		return err
 	}
 
-	encryptedPrivateKey, err := cryptography.EncryptAES(signingKey.PrivateKey, db.config.AppToken)
+	encryptedPrivateKey, err := db.config.Keys.Encrypt(signingKey.PrivateKey, "signing_keys", "private_key", signingKey.ID)
 	if err != nil {
 		return err
 	}
 
-	_, err = executor.ExecContext(
+	return sealedInsert[SigningKey](
 		ctx,
+		db,
+		executor,
+		signingKey.ID,
 		`
 		INSERT INTO signing_keys (id, status, public_key, private_key, algorithm, created_at, expires_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7)
@@ -200,8 +220,6 @@ func (db *Database) insertSigningKey(ctx context.Context, executor sqlx.ExecerCo
 		signingKey.CreatedAt,
 		signingKey.ExpiresAt,
 	)
-
-	return err
 }
 
 func (db *Database) RotateSigningKeys(
@@ -247,14 +265,14 @@ func (db *Database) rotateSigningKey(
 		return false, err
 	}
 
-	retired, err := tx.ExecContext(
+	retiring, err := list[SigningKey](
 		ctx,
+		db,
+		tx,
 		`
-		UPDATE signing_keys SET status = $1, expires_at = $2
-		WHERE status = $3 AND algorithm = $4 AND ($5::TIMESTAMPTZ IS NULL OR expires_at < $5)
+		SELECT * FROM signing_keys
+		WHERE status = $1 AND algorithm = $2 AND ($3::TIMESTAMPTZ IS NULL OR expires_at < $3)
 		`,
-		SigningKeyStatusRetiring,
-		retireAt,
 		SigningKeyStatusActive,
 		next.Algorithm,
 		expiringBefore,
@@ -264,17 +282,29 @@ func (db *Database) rotateSigningKey(
 		return false, err
 	}
 
-	if count, err := retired.RowsAffected(); err != nil {
+	retired, err := sealedUpdate[SigningKey](
+		ctx,
+		db,
+		tx,
+		idsOf(retiring),
+		`UPDATE signing_keys SET status = $1, expires_at = $2 WHERE id = ANY($3)`,
+		SigningKeyStatusRetiring,
+		retireAt,
+	)
+
+	if err != nil {
 		return false, err
-	} else if count == 0 && expiringBefore != nil {
+	}
+
+	if retired == 0 && expiringBefore != nil {
 		return false, nil
 	}
 
-	promoted, err := tx.ExecContext(
+	upcoming, err := list[SigningKey](
 		ctx,
-		`UPDATE signing_keys SET status = $1, expires_at = $2 WHERE status = $3 AND algorithm = $4`,
-		SigningKeyStatusActive,
-		activeUntil,
+		db,
+		tx,
+		`SELECT * FROM signing_keys WHERE status = $1 AND algorithm = $2`,
 		SigningKeyStatusNext,
 		next.Algorithm,
 	)
@@ -283,10 +313,22 @@ func (db *Database) rotateSigningKey(
 		return false, err
 	}
 
-	if count, err := promoted.RowsAffected(); err != nil {
+	promoted, err := sealedUpdate[SigningKey](
+		ctx,
+		db,
+		tx,
+		idsOf(upcoming),
+		`UPDATE signing_keys SET status = $1, expires_at = $2 WHERE id = ANY($3)`,
+		SigningKeyStatusActive,
+		activeUntil,
+	)
+
+	if err != nil {
 		return false, err
-	} else if count != 1 {
-		return false, fmt.Errorf("expected exactly one next %s signing key to promote, found %d", next.Algorithm, count)
+	}
+
+	if promoted != 1 {
+		return false, fmt.Errorf("expected exactly one next %s signing key to promote, found %d", next.Algorithm, promoted)
 	}
 
 	if err := db.insertSigningKey(ctx, tx, next); err != nil {
@@ -313,8 +355,9 @@ func (db *Database) DeleteRetiringSigningKey(ctx context.Context, id string) (bo
 }
 
 func (db *Database) GetSigningKeysCount(ctx context.Context, algorithm KeyAlgorithm) (int, error) {
-	count, err := sqlx.OneContext[int](
+	count, err := one[int](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT COUNT(*) FROM signing_keys WHERE algorithm = $1`,
 		algorithm,

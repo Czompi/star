@@ -22,7 +22,7 @@ func seedApplication(ctx context.Context, star *state.StarServer) error {
 		ClientSecret:     nil,
 		Internal:         true,
 		Consent:          database.ApplicationConsentImplicit,
-		TokenDuration:    models.Seconds(time.Minute * 15),
+		TokenDuration:    models.Seconds(time.Minute * 5),
 		SessionDuration:  models.Seconds(time.Hour * 24 * 7),
 		RedirectURIs:     pq.StringArray{star.Config.ServerURL},
 		DevelopmentMode:  false,

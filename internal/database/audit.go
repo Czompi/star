@@ -8,9 +8,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"github.com/tubblelive/star/internal/cryptography"
 	"github.com/tubblelive/star/internal/database/models"
-	"github.com/vinovest/sqlx"
 )
 
 const AuditLogKey = "aud"
@@ -37,7 +35,7 @@ type AuditLogFilter struct {
 	Application *string
 	Provider    *string
 	Subjects    []string
-	AddressKey  *string
+	AddressKeys []string
 	Actions     []string
 	Since       *time.Time
 	Until       *time.Time
@@ -45,8 +43,8 @@ type AuditLogFilter struct {
 	Limit       int
 }
 
-func (db *Database) HashAuditAddress(address string) string {
-	return cryptography.HMAC("audit:"+address, db.config.AppToken)
+func (db *Database) AuditAddressKeys(address string) []string {
+	return db.config.Keys.Hashes("audit:" + address)
 }
 
 func (db *Database) CreateAuditLog(ctx context.Context, log *AuditLog) error {
@@ -54,13 +52,13 @@ func (db *Database) CreateAuditLog(ctx context.Context, log *AuditLog) error {
 	var addressKey *string
 
 	if log.Address != nil && *log.Address != "" {
-		encrypted, err := cryptography.EncryptAES(*log.Address, db.config.AppToken)
+		encrypted, err := db.config.Keys.Encrypt(*log.Address, "audit_logs", "ip_address", log.ID)
 		if err != nil {
 			return err
 		}
 
 		address = &encrypted
-		addressKey = new(db.HashAuditAddress(*log.Address))
+		addressKey = new(db.config.Keys.Hash("audit:" + *log.Address))
 	}
 
 	_, err := db.DB().ExecContext(
@@ -111,8 +109,8 @@ func (db *Database) GetAuditLogs(ctx context.Context, filter AuditLogFilter) ([]
 		conditions = append(conditions, "provider_id = "+bind(*filter.Provider))
 	}
 
-	if filter.AddressKey != nil {
-		conditions = append(conditions, "ip_hash = "+bind(*filter.AddressKey))
+	if len(filter.AddressKeys) > 0 {
+		conditions = append(conditions, "ip_hash = ANY("+bind(pq.StringArray(filter.AddressKeys))+")")
 	}
 
 	if filter.Since != nil {
@@ -165,7 +163,7 @@ func (db *Database) GetAuditLogs(ctx context.Context, filter AuditLogFilter) ([]
 		)
 	}
 
-	logs, err := list[AuditLog](ctx, db.DB(), query, args...)
+	logs, err := list[AuditLog](ctx, db, db.DB(), query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -175,7 +173,7 @@ func (db *Database) GetAuditLogs(ctx context.Context, filter AuditLogFilter) ([]
 			continue
 		}
 
-		address, err := cryptography.DecryptAES(*logs[idx].Address, db.config.AppToken)
+		address, err := db.config.Keys.Decrypt(*logs[idx].Address, "audit_logs", "ip_address", logs[idx].ID)
 		if err != nil {
 			return nil, err
 		}
@@ -214,12 +212,13 @@ func (db *Database) EnsureAuditPartitions(ctx context.Context, now time.Time) er
 }
 
 func (db *Database) CountDefaultAuditLogs(ctx context.Context) (int, error) {
-	return sqlx.OneContext[int](ctx, db.DB(), `SELECT COUNT(*) FROM audit_logs_default`)
+	return one[int](ctx, db, db.DB(), `SELECT COUNT(*) FROM audit_logs_default`)
 }
 
 func (db *Database) DropExpiredAuditPartitions(ctx context.Context, cutoff time.Time) (int, error) {
 	partitions, err := list[string](
 		ctx,
+		db,
 		db.DB(),
 		`
 		SELECT child.relname FROM pg_inherits

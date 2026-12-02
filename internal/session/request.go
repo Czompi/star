@@ -10,12 +10,14 @@ import (
 	"github.com/tubblelive/star/internal/birthday"
 	"github.com/tubblelive/star/internal/database"
 	"github.com/tubblelive/star/internal/state"
+	"github.com/tubblelive/star/internal/tampering"
 	"github.com/tubblelive/star/internal/useragent"
 )
 
 var ErrUserNotFound = errors.New("user must be specified in session options")
 var ErrUserSuspended = fiber.NewError(403, "This account has been suspended by the platform")
 var ErrServiceAccount = fiber.NewError(403, "Service accounts can not sign in")
+var ErrUserUnderReview = fiber.NewError(403, "This account has been automatically flagged as under review")
 
 func rejectService(ctx fiber.Ctx, server *state.StarServer, userID string) error {
 	user := server.Database.GetUserByID(ctx, userID)
@@ -31,6 +33,12 @@ func rejectService(ctx fiber.Ctx, server *state.StarServer, userID string) error
 }
 
 func rejectSuspended(ctx fiber.Ctx, server *state.StarServer, userID string) error {
+	if err := server.Database.CheckUserIntegrity(ctx, userID); errors.Is(err, tampering.ErrTampered) {
+		return ErrUserUnderReview
+	} else if err != nil {
+		return err
+	}
+
 	suspension, err := server.Database.GetActiveSuspension(ctx, userID)
 	if err != nil {
 		return err

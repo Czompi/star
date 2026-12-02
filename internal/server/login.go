@@ -20,6 +20,7 @@ import (
 	"github.com/tubblelive/star/internal/server/types"
 	"github.com/tubblelive/star/internal/session"
 	"github.com/tubblelive/star/internal/state"
+	"github.com/tubblelive/star/internal/tampering"
 )
 
 func loginRouter(router fiber.Router) {
@@ -140,6 +141,13 @@ func rehashPassword(ctx fiber.Ctx, star *state.StarServer, account *database.Acc
 }
 
 func continueLogin(ctx fiber.Ctx, star *state.StarServer, user *database.User, account *database.Account, method string) error {
+	if err := star.Database.CheckUserIntegrity(ctx, user.ID); errors.Is(err, tampering.ErrTampered) {
+		audit.Log(ctx, audit.LoginFailed, audit.By(user), audit.With("reason", "integrity_review"))
+		return session.ErrUserUnderReview
+	} else if err != nil {
+		return err
+	}
+
 	factors, err := mfa.GetMFA(ctx, star, user.ID)
 	if err != nil {
 		slog.Error("login attempt failed", "reason", "critical mfa error has occurred", "err", err)

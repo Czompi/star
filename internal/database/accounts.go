@@ -8,12 +8,14 @@ import (
 	"time"
 
 	"github.com/tubblelive/star/internal/password"
+	"github.com/tubblelive/star/internal/tampering"
 	"github.com/vinovest/sqlx"
 )
 
 const AccountKey = "acc"
 
 type Account struct {
+	tampering.Seal
 	ID   string `json:"id"`
 	Type string `json:"type"`
 
@@ -30,6 +32,14 @@ type Account struct {
 	CreatedAt  time.Time `json:"created_at" db:"created_at"`
 }
 
+func (a *Account) SealTable() string {
+	return "accounts"
+}
+
+func (a *Account) SealID() string {
+	return a.ID
+}
+
 type PasswordAlgorithmCount struct {
 	Algorithm password.Algorithm `json:"algorithm"`
 	Count     int                `json:"count"`
@@ -38,6 +48,7 @@ type PasswordAlgorithmCount struct {
 func (db *Database) GetAccountsByUserID(ctx context.Context, userID string) []Account {
 	accounts, err := list[Account](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM accounts WHERE user_id = $1 ORDER BY created_at DESC`,
 		userID,
@@ -54,8 +65,9 @@ func (db *Database) GetAccountsByUserID(ctx context.Context, userID string) []Ac
 }
 
 func (db *Database) GetAccountByID(ctx context.Context, id string) *Account {
-	account, err := sqlx.OneContext[Account](
+	account, err := one[Account](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM accounts WHERE id = $1 LIMIT 1`,
 		id,
@@ -72,8 +84,9 @@ func (db *Database) GetAccountByID(ctx context.Context, id string) *Account {
 }
 
 func (db *Database) GetProviderAccount(ctx context.Context, providerID string, externalID string) *Account {
-	account, err := sqlx.OneContext[Account](
+	account, err := one[Account](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM accounts WHERE provider_id = $1 AND external_id = $2 LIMIT 1`,
 		providerID,
@@ -91,8 +104,9 @@ func (db *Database) GetProviderAccount(ctx context.Context, providerID string, e
 }
 
 func (db *Database) GetUserProviderAccount(ctx context.Context, userID string, providerID string) *Account {
-	account, err := sqlx.OneContext[Account](
+	account, err := one[Account](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM accounts WHERE user_id = $1 AND provider_id = $2 LIMIT 1`,
 		userID,
@@ -110,8 +124,9 @@ func (db *Database) GetUserProviderAccount(ctx context.Context, userID string, p
 }
 
 func (db *Database) GetInternalAccountByUserID(ctx context.Context, userID string) *Account {
-	account, err := sqlx.OneContext[Account](
+	account, err := one[Account](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM accounts WHERE user_id = $1 AND type = $2 LIMIT 1`,
 		userID,
@@ -132,9 +147,12 @@ func (db *Database) CreateAccount(ctx context.Context, account *Account) error {
 	return duplicate(db.insertAccount(ctx, db.DB(), account))
 }
 
-func (db *Database) insertAccount(ctx context.Context, execer sqlx.ExecerContext, account *Account) error {
-	_, err := execer.ExecContext(
+func (db *Database) insertAccount(ctx context.Context, execer sqlx.ExtContext, account *Account) error {
+	return sealedInsert[Account](
 		ctx,
+		db,
+		execer,
+		account.ID,
 		`
 		INSERT INTO accounts (id, user_id, type, password, password_alg, password_change_required, provider_id, external_id, account_name, account_email, account_avatar, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
@@ -152,19 +170,19 @@ func (db *Database) insertAccount(ctx context.Context, execer sqlx.ExecerContext
 		account.Avatar,
 		account.CreatedAt,
 	)
-
-	return err
 }
 
 func (db *Database) UpdateAccount(ctx context.Context, account *Account) error {
-	_, err := db.DB().ExecContext(
+	_, err := sealedUpdate[Account](
 		ctx,
+		db,
+		db.DB(),
+		[]string{account.ID},
 		`
 		UPDATE accounts
-		SET password = $2, password_alg = $3, account_name = $4, account_email = $5, account_avatar = $6, password_change_required = $7
-		WHERE id = $1
+		SET password = $1, password_alg = $2, account_name = $3, account_email = $4, account_avatar = $5, password_change_required = $6
+		WHERE id = ANY($7)
 		`,
-		account.ID,
 		account.Password,
 		account.PasswordAlg,
 		account.Name,
@@ -184,9 +202,11 @@ func (db *Database) RequirePasswordChange(ctx context.Context, userID string) (b
 
 	defer tx.Rollback()
 
-	updated, err := tx.ExecContext(
+	accounts, err := list[Account](
 		ctx,
-		`UPDATE accounts SET password_change_required = TRUE WHERE user_id = $1 AND type = 'internal' AND password IS NOT NULL`,
+		db,
+		tx,
+		`SELECT * FROM accounts WHERE user_id = $1 AND type = 'internal' AND password IS NOT NULL FOR UPDATE`,
 		userID,
 	)
 
@@ -194,7 +214,8 @@ func (db *Database) RequirePasswordChange(ctx context.Context, userID string) (b
 		return false, err
 	}
 
-	if affected, err := updated.RowsAffected(); err != nil || affected == 0 {
+	affected, err := sealedUpdate[Account](ctx, db, tx, idsOf(accounts), `UPDATE accounts SET password_change_required = TRUE WHERE id = ANY($1)`)
+	if err != nil || affected == 0 {
 		return false, err
 	}
 
@@ -221,16 +242,18 @@ func (db *Database) RequirePasswordChangeForAll(ctx context.Context) (int64, err
 
 	defer tx.Rollback()
 
-	updated, err := tx.ExecContext(
+	accounts, err := list[Account](
 		ctx,
-		`UPDATE accounts SET password_change_required = TRUE WHERE type = 'internal' AND password IS NOT NULL`,
+		db,
+		tx,
+		`SELECT * FROM accounts WHERE type = 'internal' AND password IS NOT NULL FOR UPDATE`,
 	)
 
 	if err != nil {
 		return 0, err
 	}
 
-	affected, err := updated.RowsAffected()
+	affected, err := sealedUpdate[Account](ctx, db, tx, idsOf(accounts), `UPDATE accounts SET password_change_required = TRUE WHERE id = ANY($1)`)
 	if err != nil {
 		return 0, err
 	}
@@ -261,12 +284,13 @@ func (db *Database) DeleteAccountByID(ctx context.Context, id string) error {
 }
 
 func (db *Database) CanRemoveAccount(ctx context.Context, account *Account) (bool, error) {
-	return canRemoveAccount(ctx, db.DB(), account)
+	return db.canRemoveAccount(ctx, db.DB(), account)
 }
 
-func canRemoveAccount(ctx context.Context, queryer sqlx.QueryerContext, account *Account) (bool, error) {
-	return sqlx.OneContext[bool](
+func (db *Database) canRemoveAccount(ctx context.Context, queryer sqlx.QueryerContext, account *Account) (bool, error) {
+	return one[bool](
 		ctx,
+		db,
 		queryer,
 		`
 		SELECT EXISTS (
@@ -296,18 +320,24 @@ func (db *Database) RemoveProviderAccount(ctx context.Context, account *Account,
 		return false, err
 	}
 
-	if removable, err := canRemoveAccount(ctx, tx, account); err != nil || !removable {
+	if removable, err := db.canRemoveAccount(ctx, tx, account); err != nil || !removable {
 		return false, err
 	}
 
-	_, err = tx.ExecContext(
+	sessions, err := list[Session](
 		ctx,
-		`UPDATE sessions SET account_id = NULL WHERE account_id = $1 AND family_id = $2`,
+		db,
+		tx,
+		`SELECT * FROM sessions WHERE account_id = $1 AND family_id = $2 FOR UPDATE`,
 		account.ID,
 		familyID,
 	)
 
 	if err != nil {
+		return false, err
+	}
+
+	if _, err := sealedUpdate[Session](ctx, db, tx, idsOf(sessions), `UPDATE sessions SET account_id = NULL WHERE id = ANY($1)`); err != nil {
 		return false, err
 	}
 
@@ -332,10 +362,12 @@ func (db *Database) RemoveProviderAccount(ctx context.Context, account *Account,
 }
 
 func (db *Database) RehashPassword(ctx context.Context, account *Account, hashed string, alg password.Algorithm) error {
-	_, err := db.DB().ExecContext(
+	_, err := sealedUpdate[Account](
 		ctx,
-		`UPDATE accounts SET password = $3, password_alg = $4 WHERE id = $1 AND password = $2`,
-		account.ID,
+		db,
+		db.DB(),
+		[]string{account.ID},
+		`UPDATE accounts SET password = $2, password_alg = $3 WHERE password = $1 AND id = ANY($4)`,
 		account.Password,
 		hashed,
 		alg,
@@ -347,6 +379,7 @@ func (db *Database) RehashPassword(ctx context.Context, account *Account, hashed
 func (db *Database) GetPasswordAlgorithmCounts(ctx context.Context) ([]PasswordAlgorithmCount, error) {
 	return list[PasswordAlgorithmCount](
 		ctx,
+		db,
 		db.DB(),
 		`
 		SELECT password_alg AS algorithm, COUNT(*) AS count
@@ -359,7 +392,7 @@ func (db *Database) GetPasswordAlgorithmCounts(ctx context.Context) ([]PasswordA
 }
 
 func (db *Database) GetAccountsCount(ctx context.Context) (int, error) {
-	count, err := sqlx.OneContext[int](ctx, db.DB(), `SELECT COUNT(*) FROM accounts`)
+	count, err := one[int](ctx, db, db.DB(), `SELECT COUNT(*) FROM accounts`)
 
 	if err != nil {
 		return 0, err

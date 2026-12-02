@@ -46,7 +46,7 @@ func applyAuditSearch(ctx fiber.Ctx, filter *database.AuditLogFilter, search str
 	star := common.GetState(ctx)
 
 	if address, err := netip.ParseAddr(search); err == nil {
-		filter.AddressKey = new(star.Database.HashAuditAddress(address.Unmap().String()))
+		filter.AddressKeys = star.Database.AuditAddressKeys(address.Unmap().String())
 		return nil
 	}
 

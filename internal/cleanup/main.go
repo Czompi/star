@@ -30,6 +30,13 @@ func StartTicker(state *state.StarServer) {
 			CleanupAuditLogs(context.Background(), state)
 		}
 	}()
+
+	go func() {
+		for {
+			time.Sleep(time.Hour)
+			state.Database.SweepIntegrity(context.Background())
+		}
+	}()
 }
 
 func Cleanup(state *state.StarServer) {

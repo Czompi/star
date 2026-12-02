@@ -7,9 +7,10 @@ import (
 	"time"
 
 	"github.com/go-webauthn/webauthn/webauthn"
+	"github.com/lib/pq"
 	"github.com/tubblelive/star/internal/cryptography"
 	"github.com/tubblelive/star/internal/database/models"
-	"github.com/vinovest/sqlx"
+	"github.com/tubblelive/star/internal/tampering"
 )
 
 const PasskeyChallengeKey = "pkc"
@@ -23,6 +24,7 @@ const (
 )
 
 type PasskeyChallenge struct {
+	tampering.Seal
 	ID          string                                `json:"id"`
 	UserID      *string                               `json:"user_id" db:"user_id"`
 	LoginFlowID *string                               `json:"login_flow_id" db:"login_flow_id"`
@@ -32,15 +34,26 @@ type PasskeyChallenge struct {
 	CreatedAt   time.Time                             `json:"created_at" db:"created_at"`
 }
 
+func (p *PasskeyChallenge) SealTable() string {
+	return "passkey_challenges"
+}
+
+func (p *PasskeyChallenge) SealID() string {
+	return p.ID
+}
+
+func (p *PasskeyChallenge) SealDisposable() {}
+
 func CreatePasskeyChallengeToken() string {
 	return cryptography.CreateSecureString(48)
 }
 
 func (db *Database) CreatePasskeyChallenge(ctx context.Context, challenge *PasskeyChallenge) error {
-	hashed := cryptography.HMAC(challenge.Token, db.config.AppToken)
-
-	_, err := db.DB().ExecContext(
+	return sealedInsert[PasskeyChallenge](
 		ctx,
+		db,
+		db.DB(),
+		challenge.ID,
 		`
 		INSERT INTO passkey_challenges (
 			id, user_id, login_flow_id, token, kind, session, created_at
@@ -49,27 +62,24 @@ func (db *Database) CreatePasskeyChallenge(ctx context.Context, challenge *Passk
 		challenge.ID,
 		challenge.UserID,
 		challenge.LoginFlowID,
-		hashed,
+		db.config.Keys.Hash(challenge.Token),
 		challenge.Kind,
 		challenge.Session,
 		challenge.CreatedAt,
 	)
-
-	return err
 }
 
 func (db *Database) ConsumePasskeyChallenge(ctx context.Context, token string, kind PasskeyChallengeKind) (*PasskeyChallenge, error) {
-	hashed := cryptography.HMAC(token, db.config.AppToken)
-
-	challenge, err := sqlx.OneContext[PasskeyChallenge](
+	challenge, err := one[PasskeyChallenge](
 		ctx,
+		db,
 		db.DB(),
 		`
 		DELETE FROM passkey_challenges
-		WHERE token = $1 AND kind = $2 AND created_at > $3
+		WHERE token = ANY($1) AND kind = $2 AND created_at > $3
 		RETURNING *
 		`,
-		hashed,
+		pq.StringArray(db.config.Keys.Hashes(token)),
 		kind,
 		time.Now().Add(-time.Minute*5),
 	)

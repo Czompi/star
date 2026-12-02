@@ -6,6 +6,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/tubblelive/star/internal/audit"
 	"github.com/tubblelive/star/internal/database"
+	"github.com/tubblelive/star/internal/mfa"
 	"github.com/tubblelive/star/internal/openid"
 	"github.com/tubblelive/star/internal/permission"
 	"github.com/tubblelive/star/internal/server/common"
@@ -42,6 +43,10 @@ func pendingDeviceAuthorization(ctx fiber.Ctx, star *state.StarServer, userCode 
 
 	if !star.Database.UserCanAccessApplication(ctx, userID, application) {
 		return nil, nil, fiber.NewError(403, "application_access_denied")
+	}
+
+	if err := mfa.RequireEnrollment(ctx, star, userID); err != nil {
+		return nil, nil, err
 	}
 
 	return authorization, application, nil

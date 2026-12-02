@@ -2,27 +2,38 @@ package database
 
 import (
 	"context"
-	"database/sql"
-	"errors"
 	"time"
 
-	"github.com/vinovest/sqlx"
+	"github.com/tubblelive/star/internal/tampering"
 )
 
 const UserSuspensionKey = "sus"
 
 type UserSuspension struct {
+	tampering.Seal
 	ID              string     `json:"id"`
 	UserID          string     `json:"user_id" db:"user_id"`
 	Reason          string     `json:"reason"`
 	SuspendedBy     *string    `json:"suspended_by" db:"suspended_by"`
-	SuspendedByName *string    `json:"suspended_by_name" db:"suspended_by_name"`
+	SuspendedByName *string    `json:"suspended_by_name" db:"suspended_by_name" seal:"-"`
 	ExpiresAt       *time.Time `json:"expires_at" db:"expires_at"`
 	CreatedAt       time.Time  `json:"created_at" db:"created_at"`
 	LiftedAt        *time.Time `json:"lifted_at" db:"lifted_at"`
 	LiftedBy        *string    `json:"lifted_by" db:"lifted_by"`
-	LiftedByName    *string    `json:"lifted_by_name" db:"lifted_by_name"`
+	LiftedByName    *string    `json:"lifted_by_name" db:"lifted_by_name" seal:"-"`
 	LiftReason      *string    `json:"lift_reason" db:"lift_reason"`
+}
+
+func (s *UserSuspension) SealTable() string {
+	return "user_suspensions"
+}
+
+func (s *UserSuspension) SealID() string {
+	return s.ID
+}
+
+func (s *UserSuspension) SealOwner() string {
+	return s.UserID
 }
 
 const selectUserSuspensions = `
@@ -32,27 +43,28 @@ const selectUserSuspensions = `
 	LEFT JOIN users lifter ON lifter.id = suspensions.lifted_by
 `
 
-func (db *Database) GetActiveSuspension(ctx context.Context, userID string) (*UserSuspension, error) {
-	suspension, err := sqlx.OneContext[UserSuspension](
+func (db *Database) activeSuspensions(ctx context.Context, userID string) ([]UserSuspension, error) {
+	return list[UserSuspension](
 		ctx,
+		db,
 		db.DB(),
 		selectUserSuspensions+`
 		WHERE suspensions.user_id = $1
 			AND suspensions.lifted_at IS NULL
 			AND (suspensions.expires_at IS NULL OR suspensions.expires_at > NOW())
 		ORDER BY suspensions.created_at DESC
-		LIMIT 1
 		`,
 		userID,
 	)
+}
 
-	if errors.Is(err, sql.ErrNoRows) {
-		return nil, nil
-	} else if err != nil {
+func (db *Database) GetActiveSuspension(ctx context.Context, userID string) (*UserSuspension, error) {
+	suspensions, err := db.activeSuspensions(ctx, userID)
+	if err != nil || len(suspensions) == 0 {
 		return nil, err
 	}
 
-	return &suspension, nil
+	return &suspensions[0], nil
 }
 
 func (db *Database) GetUserSuspensions(ctx context.Context, userID string, before *Cursor, limit int) ([]UserSuspension, error) {
@@ -66,7 +78,7 @@ func (db *Database) GetUserSuspensions(ctx context.Context, userID string, befor
 
 	query += ` ORDER BY suspensions.created_at DESC, suspensions.id DESC LIMIT $2`
 
-	return list[UserSuspension](ctx, db.DB(), query, args...)
+	return list[UserSuspension](ctx, db, db.DB(), query, args...)
 }
 
 func (db *Database) SuspendUser(ctx context.Context, suspension *UserSuspension) error {
@@ -110,6 +122,10 @@ func (db *Database) SuspendUser(ctx context.Context, suspension *UserSuspension)
 		return ErrDuplicate
 	}
 
+	if err := reseal[UserSuspension](ctx, db, tx, []string{suspension.ID}, nil); err != nil {
+		return err
+	}
+
 	if _, err := tx.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1`, suspension.UserID); err != nil {
 		return err
 	}
@@ -122,26 +138,29 @@ func (db *Database) SuspendUser(ctx context.Context, suspension *UserSuspension)
 }
 
 func (db *Database) LiftSuspension(ctx context.Context, userID string, liftedBy string, reason string) (bool, error) {
-	result, err := db.DB().ExecContext(
+	suspensions, err := db.activeSuspensions(ctx, userID)
+	if err != nil || len(suspensions) == 0 {
+		return false, err
+	}
+
+	ids := make([]string, len(suspensions))
+	for idx, suspension := range suspensions {
+		ids[idx] = suspension.ID
+	}
+
+	lifted, err := sealedUpdate[UserSuspension](
 		ctx,
+		db,
+		db.DB(),
+		ids,
 		`
 		UPDATE user_suspensions
-		SET lifted_at = NOW(), lifted_by = $2, lift_reason = $3
-		WHERE user_id = $1 AND lifted_at IS NULL AND (expires_at IS NULL OR expires_at > NOW())
+		SET lifted_at = NOW(), lifted_by = $1, lift_reason = $2
+		WHERE lifted_at IS NULL AND (expires_at IS NULL OR expires_at > NOW()) AND id = ANY($3)
 		`,
-		userID,
 		liftedBy,
 		reason,
 	)
 
-	if err != nil {
-		return false, err
-	}
-
-	lifted, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-
-	return lifted > 0, nil
+	return lifted > 0, err
 }

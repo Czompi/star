@@ -1,0 +1,77 @@
+name: star
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    command: ["postgres", "-c", "hba_file=/etc/postgresql/pg_hba.conf"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_DB: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+      POSTGRES_INITDB_ARGS: --auth-local=scram-sha-256 --auth-host=scram-sha-256
+    secrets:
+      - postgres_password
+      - star_db_password
+    volumes:
+      - ./postgres:/var/lib/postgresql
+      - ./pg_hba.conf:/etc/postgresql/pg_hba.conf:ro
+      - ./initdb:/docker-entrypoint-initdb.d:ro
+    networks:
+      - database
+    read_only: true
+    tmpfs:
+      - /var/run/postgresql
+      - /tmp
+    cap_drop: [ALL]
+    cap_add: [CHOWN, DAC_OVERRIDE, FOWNER, SETGID, SETUID]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+    shm_size: 128mb
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "star", "-d", "star"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+      start_period: 30s
+
+  star:
+    image: ghcr.io/santiomc/star:latest
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      APP_TOKEN_FILE: /run/secrets/app_token
+      DATABASE_URL_FILE: /run/secrets/database_url
+      SERVER_URL: https://auth.example.com
+      ORIGIN: https://auth.example.com
+    secrets:
+      - app_token
+      - database_url
+    networks:
+      - database
+      - egress
+    ports:
+      - 127.0.0.1:8001:8080
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    pids_limit: 256
+
+networks:
+  database:
+    internal: true
+  egress: {}
+
+secrets:
+  app_token:
+    file: ./secrets/app_token
+  database_url:
+    file: ./secrets/database_url
+  postgres_password:
+    file: ./secrets/postgres_password
+  star_db_password:
+    file: ./secrets/star_db_password

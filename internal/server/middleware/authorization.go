@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/gofiber/fiber/v3"
+	"github.com/tubblelive/star/internal/mfa"
 	"github.com/tubblelive/star/internal/openid"
 	"github.com/tubblelive/star/internal/permission"
 	"github.com/tubblelive/star/internal/server/common"
@@ -30,6 +31,12 @@ func RequirePermission(permission permission.PermissionDefinition) func(ctx fibe
 		permissions := strings.Split(jwt.Permissions, " ")
 		if !slices.Contains(permissions, permission.Name) {
 			return fiber.NewError(403, "You are not authorized to perform this action")
+		}
+
+		if strings.HasPrefix(permission.Name, "admin:") {
+			if err := mfa.RequireEnrollment(ctx, common.GetState(ctx), jwt.Subject); err != nil {
+				return err
+			}
 		}
 
 		return ctx.Next()

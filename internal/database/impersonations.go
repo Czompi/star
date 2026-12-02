@@ -7,12 +7,13 @@ import (
 	"log/slog"
 	"time"
 
-	"github.com/vinovest/sqlx"
+	"github.com/tubblelive/star/internal/tampering"
 )
 
 const ImpersonationKey = "imp"
 
 type Impersonation struct {
+	tampering.Seal
 	ID             string    `json:"id"`
 	ImpersonatorID string    `json:"impersonator_id" db:"impersonator_id"`
 	UserID         string    `json:"user_id" db:"user_id"`
@@ -22,14 +23,25 @@ type Impersonation struct {
 	ExpiresAt      time.Time `json:"expires_at" db:"expires_at"`
 }
 
+func (i *Impersonation) SealTable() string {
+	return "impersonations"
+}
+
+func (i *Impersonation) SealID() string {
+	return i.ID
+}
+
 type SharedApplication struct {
 	Application
-	Authorized bool `json:"authorized"`
+	Authorized bool `json:"authorized" seal:"-"`
 }
 
 func (db *Database) SaveImpersonation(ctx context.Context, impersonation *Impersonation) error {
-	_, err := db.DB().ExecContext(
+	return sealedInsert[Impersonation](
 		ctx,
+		db,
+		db.DB(),
+		impersonation.ID,
 		`
 		INSERT INTO impersonations (
 			id, impersonator_id, user_id, application_id, family_id, created_at, expires_at
@@ -49,13 +61,12 @@ func (db *Database) SaveImpersonation(ctx context.Context, impersonation *Impers
 		impersonation.CreatedAt,
 		impersonation.ExpiresAt,
 	)
-
-	return err
 }
 
 func (db *Database) GetImpersonation(ctx context.Context, impersonatorID string, familyID string, applicationID string) *Impersonation {
-	impersonation, err := sqlx.OneContext[Impersonation](
+	impersonation, err := one[Impersonation](
 		ctx,
+		db,
 		db.DB(),
 		`
 		SELECT * FROM impersonations
@@ -110,6 +121,7 @@ func (db *Database) GetSharedApplications(
 ) ([]SharedApplication, error) {
 	return list[SharedApplication](
 		ctx,
+		db,
 		db.DB(),
 		`
 		SELECT applications.*, EXISTS (

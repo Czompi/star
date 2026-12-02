@@ -7,7 +7,9 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/lib/pq"
 	"github.com/tubblelive/star/internal/database/models"
+	"github.com/tubblelive/star/internal/tampering"
 	"github.com/vinovest/sqlx"
 )
 
@@ -21,6 +23,7 @@ const (
 )
 
 type User struct {
+	tampering.Seal
 	ID             string       `json:"id"`
 	Name           string       `json:"name"`
 	Type           UserType     `json:"type"`
@@ -28,12 +31,22 @@ type User struct {
 	LastName       *string      `json:"last_name" db:"last_name"`
 	ProfilePicture *string      `json:"profile_picture" db:"profile_picture"`
 	Birthday       *models.Date `json:"birthday" db:"birthday"`
+	SecurityDigest *string      `json:"-" db:"security_digest"`
 	CreatedAt      time.Time    `json:"created_at" db:"created_at"`
 }
 
+func (u *User) SealTable() string {
+	return "users"
+}
+
+func (u *User) SealID() string {
+	return u.ID
+}
+
 func (db *Database) GetUserByID(ctx context.Context, id string) *User {
-	user, err := sqlx.OneContext[User](
+	user, err := one[User](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM users WHERE id = $1 LIMIT 1`,
 		id,
@@ -52,6 +65,7 @@ func (db *Database) GetUserByID(ctx context.Context, id string) *User {
 func (db *Database) GetUsers(ctx context.Context, userType UserType, page int, limit int) []User {
 	users, err := list[User](
 		ctx,
+		db,
 		db.DB(),
 		`
 		SELECT * FROM users
@@ -75,6 +89,7 @@ func (db *Database) GetUsers(ctx context.Context, userType UserType, page int, l
 func (db *Database) SearchUsers(ctx context.Context, query string, userType UserType, page int, limit int) []User {
 	users, err := list[User](
 		ctx,
+		db,
 		db.DB(),
 		`
 		SELECT * FROM users
@@ -100,8 +115,9 @@ func (db *Database) SearchUsers(ctx context.Context, query string, userType User
 }
 
 func (db *Database) GetUserByName(ctx context.Context, name string) *User {
-	user, err := sqlx.OneContext[User](
+	user, err := one[User](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM users WHERE LOWER(name) = LOWER($1) LIMIT 1`,
 		name,
@@ -120,6 +136,7 @@ func (db *Database) GetUserByName(ctx context.Context, name string) *User {
 func (db *Database) GetUsersByName(ctx context.Context, name string) []User {
 	users, err := list[User](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM users WHERE LOWER(name) = LOWER($1)`,
 		name,
@@ -136,15 +153,30 @@ func (db *Database) GetUsersByName(ctx context.Context, name string) []User {
 }
 
 func (db *Database) GetUsersByVerifiedEmail(ctx context.Context, email string) []User {
+	emails, err := list[UserEmail](
+		ctx,
+		db,
+		db.DB(),
+		`SELECT * FROM user_emails WHERE LOWER(email) = LOWER($1) AND verified = true`,
+		email,
+	)
+
+	if err != nil {
+		slog.Error("failed to get verified emails", "err", err)
+		return []User{}
+	}
+
+	userIDs := make([]string, len(emails))
+	for idx, verified := range emails {
+		userIDs[idx] = verified.UserID
+	}
+
 	users, err := list[User](
 		ctx,
+		db,
 		db.DB(),
-		`
-		SELECT DISTINCT users.* FROM users
-		JOIN user_emails ON user_emails.user_id = users.id
-		WHERE LOWER(user_emails.email) = LOWER($1) AND user_emails.verified = true
-		`,
-		email,
+		`SELECT * FROM users WHERE id = ANY($1)`,
+		pq.StringArray(userIDs),
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -180,15 +212,17 @@ func (db *Database) UpdateUser(ctx context.Context, user *User) error {
 	return db.updateUser(ctx, db.DB(), user)
 }
 
-func (db *Database) updateUser(ctx context.Context, execer sqlx.ExecerContext, user *User) error {
-	_, err := execer.ExecContext(
+func (db *Database) updateUser(ctx context.Context, execer sqlx.ExtContext, user *User) error {
+	_, err := sealedUpdate[User](
 		ctx,
+		db,
+		execer,
+		[]string{user.ID},
 		`
 		UPDATE users
-		SET name = $2, first_name = $3, last_name = $4, profile_picture = $5, birthday = $6
-		WHERE id = $1
+		SET name = $1, first_name = $2, last_name = $3, profile_picture = $4, birthday = $5
+		WHERE id = ANY($6)
 		`,
-		user.ID,
 		user.Name,
 		user.FirstName,
 		user.LastName,
@@ -207,7 +241,7 @@ func (db *Database) SetUserType(ctx context.Context, id string, userType UserTyp
 
 	defer tx.Rollback()
 
-	if _, err := tx.ExecContext(ctx, `UPDATE users SET type = $2 WHERE id = $1`, id, userType); err != nil {
+	if _, err := sealedUpdate[User](ctx, db, tx, []string{id}, `UPDATE users SET type = $1 WHERE id = ANY($2)`, userType); err != nil {
 		return err
 	}
 
@@ -247,13 +281,16 @@ func (db *Database) CreateUser(ctx context.Context, user *User) error {
 	return duplicate(db.insertUser(ctx, db.DB(), user))
 }
 
-func (db *Database) insertUser(ctx context.Context, execer sqlx.ExecerContext, user *User) error {
+func (db *Database) insertUser(ctx context.Context, execer sqlx.ExtContext, user *User) error {
 	if user.Type == "" {
 		user.Type = UserTypeRegular
 	}
 
-	_, err := execer.ExecContext(
+	return sealedInsert[User](
 		ctx,
+		db,
+		execer,
+		user.ID,
 		`
 		INSERT INTO users (id, name, type, first_name, last_name, profile_picture, birthday, created_at)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
@@ -267,12 +304,10 @@ func (db *Database) insertUser(ctx context.Context, execer sqlx.ExecerContext, u
 		user.Birthday,
 		user.CreatedAt,
 	)
-
-	return err
 }
 
 func (db *Database) GetUserCount(ctx context.Context) (int, error) {
-	count, err := sqlx.OneContext[int](ctx, db.DB(), `SELECT COUNT(*) FROM users`)
+	count, err := one[int](ctx, db, db.DB(), `SELECT COUNT(*) FROM users`)
 
 	if err != nil {
 		return 0, err
@@ -284,6 +319,7 @@ func (db *Database) GetUserCount(ctx context.Context) (int, error) {
 func (db *Database) FindUserIDs(ctx context.Context, search string, limit int) ([]string, error) {
 	return list[string](
 		ctx,
+		db,
 		db.DB(),
 		`
 		SELECT id FROM users

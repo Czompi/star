@@ -9,8 +9,12 @@ import (
 )
 
 func HMAC(value string, key [32]byte) string {
+	return HMACBytes([]byte(value), key)
+}
+
+func HMACBytes(value []byte, key [32]byte) string {
 	mac := hmac.New(sha256.New, key[:])
-	mac.Write([]byte(value))
+	mac.Write(value)
 
 	return base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
 }

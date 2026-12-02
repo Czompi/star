@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/tubblelive/star/internal/birthday"
@@ -14,10 +15,11 @@ import (
 	"github.com/tubblelive/star/internal/database/models"
 	"github.com/tubblelive/star/internal/email"
 	"github.com/tubblelive/star/internal/password"
-	"github.com/vinovest/sqlx"
+	"github.com/tubblelive/star/internal/tampering"
 )
 
 type Settings struct {
+	tampering.Seal
 	ID                     int                       `json:"id"`
 	AllowRegistration      bool                      `json:"allow_registration" db:"allow_registration"`
 	AllowLogins            bool                      `json:"allow_logins" db:"allow_logins"`
@@ -44,6 +46,36 @@ type Settings struct {
 	LockoutThreshold       int                       `json:"lockout_threshold" db:"lockout_threshold"`
 	LockoutWindowMinutes   int                       `json:"lockout_window_minutes" db:"lockout_window_minutes"`
 	LockoutDurationMinutes int                       `json:"lockout_duration_minutes" db:"lockout_duration_minutes"`
+	RequireAdminMFA        bool                      `json:"require_admin_mfa" db:"require_admin_mfa"`
+}
+
+func LockedDownSettings() *Settings {
+	passwordSettings, _ := json.Marshal(password.DefaultSettings)
+
+	return &Settings{
+		ID:                     1,
+		AllowLogins:            true,
+		EmailCodeLength:        8,
+		EmailVerification:      true,
+		EmailDomainMode:        email.DomainModeDisabled,
+		BlockDisposableEmails:  true,
+		PasswordSettings:       string(passwordSettings),
+		EmailProvider:          email.ProviderDisabled,
+		SMTPPort:               587,
+		CaptchaProvider:        captcha.ProviderDisabled,
+		LockoutThreshold:       10,
+		LockoutWindowMinutes:   5,
+		LockoutDurationMinutes: 60,
+		RequireAdminMFA:        true,
+	}
+}
+
+func (s *Settings) SealTable() string {
+	return "settings"
+}
+
+func (s *Settings) SealID() string {
+	return strconv.Itoa(s.ID)
 }
 
 func (s *Settings) GetEmailConfig() email.Config {
@@ -66,17 +98,21 @@ func (s *Settings) GetCaptchaConfig() captcha.Config {
 	}
 }
 
-func (s *Settings) secrets() []*string {
-	return []*string{&s.SMTPPassword, &s.ResendAPIKey, &s.TurnstileSecretKey}
+func (s *Settings) secrets() map[string]*string {
+	return map[string]*string{
+		"smtp_password":        &s.SMTPPassword,
+		"resend_api_key":       &s.ResendAPIKey,
+		"turnstile_secret_key": &s.TurnstileSecretKey,
+	}
 }
 
-func (s *Settings) transformSecrets(key [32]byte, transform func(string, [32]byte) (string, error)) error {
-	for _, secret := range s.secrets() {
+func (s *Settings) transformSecrets(transform func(value string, context ...string) (string, error)) error {
+	for column, secret := range s.secrets() {
 		if *secret == "" {
 			continue
 		}
 
-		transformed, err := transform(*secret, key)
+		transformed, err := transform(*secret, "settings", column, s.SealID())
 		if err != nil {
 			return err
 		}
@@ -126,8 +162,9 @@ func (s *Settings) GetPasswordHasher() cryptography.PasswordHasher {
 }
 
 func (db *Database) GetSettings(ctx context.Context) (*Settings, error) {
-	settings, err := sqlx.OneContext[Settings](
+	settings, err := one[Settings](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM settings LIMIT 1`,
 	)
@@ -139,7 +176,7 @@ func (db *Database) GetSettings(ctx context.Context) (*Settings, error) {
 		return nil, err
 	}
 
-	if err := settings.transformSecrets(db.config.AppToken, cryptography.DecryptAES); err != nil {
+	if err := settings.transformSecrets(db.config.Keys.Decrypt); err != nil {
 		slog.Error("failed to decrypt settings secrets", "err", err)
 		return nil, err
 	}
@@ -149,24 +186,27 @@ func (db *Database) GetSettings(ctx context.Context) (*Settings, error) {
 
 func (db *Database) UpdateSettings(ctx context.Context, settings *Settings) error {
 	encrypted := *settings
-	if err := encrypted.transformSecrets(db.config.AppToken, cryptography.EncryptAES); err != nil {
+	if err := encrypted.transformSecrets(db.config.Keys.Encrypt); err != nil {
 		return err
 	}
 
-	_, err := db.DB().ExecContext(
+	updated, err := sealedUpdate[Settings](
 		ctx,
+		db,
+		db.DB(),
+		[]string{encrypted.SealID()},
 		`
 		UPDATE settings
-		SET allow_registration = $2, allow_logins = $3, password_settings = $4, email_code_length = $5,
-			audit_retention_days = $6, audit_anonymize = $7, email_verification = $8, email_domain_mode = $9,
-			email_domains = $10, block_disposable_emails = $11, minimum_age = $12,
-			track_birthdays = $13, email_provider = $14, email_sender = $15, smtp_host = $16,
-			smtp_port = $17, smtp_username = $18, smtp_password = $19, resend_api_key = $20,
-			captcha_provider = $21, turnstile_site_key = $22, turnstile_secret_key = $23,
-			lockout_threshold = $24, lockout_window_minutes = $25, lockout_duration_minutes = $26
-		WHERE id = $1
+		SET allow_registration = $1, allow_logins = $2, password_settings = $3, email_code_length = $4,
+			audit_retention_days = $5, audit_anonymize = $6, email_verification = $7, email_domain_mode = $8,
+			email_domains = $9, block_disposable_emails = $10, minimum_age = $11,
+			track_birthdays = $12, email_provider = $13, email_sender = $14, smtp_host = $15,
+			smtp_port = $16, smtp_username = $17, smtp_password = $18, resend_api_key = $19,
+			captcha_provider = $20, turnstile_site_key = $21, turnstile_secret_key = $22,
+			lockout_threshold = $23, lockout_window_minutes = $24, lockout_duration_minutes = $25,
+			require_admin_mfa = $26
+		WHERE id::text = ANY($27)
 		`,
-		encrypted.ID,
 		encrypted.AllowRegistration,
 		encrypted.AllowLogins,
 		encrypted.PasswordSettings,
@@ -192,10 +232,25 @@ func (db *Database) UpdateSettings(ctx context.Context, settings *Settings) erro
 		encrypted.LockoutThreshold,
 		encrypted.LockoutWindowMinutes,
 		encrypted.LockoutDurationMinutes,
+		encrypted.RequireAdminMFA,
 	)
 
-	return err
+	if err != nil || updated > 0 {
+		return err
+	}
+
+	if db.SettingsExists(ctx) {
+		return ErrSettingsTampered
+	}
+
+	if err := db.SaveDefaultSettings(ctx); err != nil {
+		return err
+	}
+
+	return db.UpdateSettings(ctx, settings)
 }
+
+var ErrSettingsTampered = errors.New("the stored settings failed their integrity check")
 
 func (db *Database) SaveDefaultSettings(ctx context.Context) error {
 	passwordSettings, err := json.Marshal(password.DefaultSettings)
@@ -204,8 +259,11 @@ func (db *Database) SaveDefaultSettings(ctx context.Context) error {
 		return err
 	}
 
-	_, err = db.DB().ExecContext(
+	return sealedInsert[Settings](
 		ctx,
+		db,
+		db.DB(),
+		"1",
 		`
 		INSERT INTO settings (id, allow_registration, allow_logins, password_settings, email_code_length)
 		VALUES (1, $1, $2, $3, $4)
@@ -215,13 +273,12 @@ func (db *Database) SaveDefaultSettings(ctx context.Context) error {
 		passwordSettings,
 		8,
 	)
-
-	return err
 }
 
 func (db *Database) SettingsExists(ctx context.Context) bool {
-	exists, err := sqlx.OneContext[bool](
+	exists, err := one[bool](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT EXISTS(SELECT 1 FROM settings LIMIT 1)`,
 	)

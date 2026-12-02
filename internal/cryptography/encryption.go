@@ -13,16 +13,7 @@ var ErrCipherTextBlockSize = errors.New("ciphertext block size is too short")
 
 const nonceSize = 12
 
-func EncryptAES(data string, key [32]byte) (string, error) {
-	encrypted, err := EncryptBytesAES([]byte(data), key)
-	if err != nil {
-		return "", err
-	}
-
-	return base64.RawURLEncoding.EncodeToString(encrypted), nil
-}
-
-func EncryptBytesAES(plainText []byte, key [32]byte) ([]byte, error) {
+func EncryptBytesAES(plainText []byte, key [32]byte, additionalData []byte) ([]byte, error) {
 	block, err := aes.NewCipher(key[:])
 	if err != nil {
 		return nil, err
@@ -38,7 +29,7 @@ func EncryptBytesAES(plainText []byte, key [32]byte) ([]byte, error) {
 		return nil, err
 	}
 
-	cipherText := stream.Seal(nil, nonce, plainText, nil)
+	cipherText := stream.Seal(nil, nonce, plainText, additionalData)
 	return append(nonce, cipherText...), nil
 }
 
@@ -48,7 +39,7 @@ func DecryptAES(data string, key [32]byte) (string, error) {
 		return "", err
 	}
 
-	decrypted, err := DecryptBytesAES(text, key)
+	decrypted, err := DecryptBytesAES(text, key, nil)
 	if err != nil {
 		return "", err
 	}
@@ -56,7 +47,7 @@ func DecryptAES(data string, key [32]byte) (string, error) {
 	return string(decrypted), nil
 }
 
-func DecryptBytesAES(cipherText []byte, key [32]byte) ([]byte, error) {
+func DecryptBytesAES(cipherText []byte, key [32]byte, additionalData []byte) ([]byte, error) {
 	block, err := aes.NewCipher(key[:])
 	if err != nil {
 		return nil, err
@@ -71,6 +62,5 @@ func DecryptBytesAES(cipherText []byte, key [32]byte) ([]byte, error) {
 		return nil, err
 	}
 
-	decoded, err := stream.Open(nil, cipherText[:nonceSize], cipherText[nonceSize:], nil)
-	return decoded, err
+	return stream.Open(nil, cipherText[:nonceSize], cipherText[nonceSize:], additionalData)
 }

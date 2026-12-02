@@ -2,10 +2,10 @@ package database
 
 import (
 	"context"
-	"fmt"
 	"log/slog"
 	"time"
 
+	"github.com/tubblelive/star/internal/tampering"
 	"github.com/vinovest/sqlx"
 )
 
@@ -41,6 +41,7 @@ const (
 const GlobalRevocationSubject = "*"
 
 type TokenRevocation struct {
+	tampering.Seal
 	Subject   string           `json:"subject"`
 	Kind      RevocationKind   `json:"kind"`
 	UserID    *string          `json:"user_id" db:"user_id"`
@@ -51,39 +52,79 @@ type TokenRevocation struct {
 
 type AdminTokenRevocation struct {
 	TokenRevocation
-	UserName *string `json:"user_name" db:"user_name"`
+	UserName *string `json:"user_name" db:"user_name" seal:"-"`
+}
+
+type revokedSubject struct {
+	Subject string  `db:"subject"`
+	UserID  *string `db:"user_id"`
+}
+
+func (r *TokenRevocation) SealTable() string {
+	return "token_revocations"
+}
+
+func (r *TokenRevocation) SealID() string {
+	return r.Subject
+}
+
+func (r *TokenRevocation) SealKey() string {
+	return "subject"
 }
 
 func (db *Database) revoke(
 	ctx context.Context,
-	execer sqlx.ExecerContext,
+	execer sqlx.ExtContext,
 	kind RevocationKind,
 	reason RevocationReason,
 	subjects string,
 	args ...any,
 ) error {
-	query := fmt.Sprintf(
-		`
-		WITH subjects AS (%s)
-		INSERT INTO token_revocations (subject, kind, user_id, reason, revoked_at, expires_at)
-		SELECT DISTINCT ON (subject)
-			subject, $%d, user_id, $%d, NOW(),
-			NOW() + make_interval(secs => GREATEST(3600, (SELECT COALESCE(MAX(token_duration), 0) FROM applications)))
-		FROM subjects
-		ON CONFLICT (subject) DO UPDATE SET
-			kind = EXCLUDED.kind,
-			user_id = EXCLUDED.user_id,
-			reason = EXCLUDED.reason,
-			revoked_at = EXCLUDED.revoked_at,
-			expires_at = EXCLUDED.expires_at
-		`,
-		subjects,
-		len(args)+1,
-		len(args)+2,
-	)
+	return db.transaction(ctx, execer, func(tx sqlx.ExtContext) error {
+		revoked, err := list[revokedSubject](ctx, db, tx, subjects, args...)
+		if err != nil {
+			return err
+		}
 
-	_, err := execer.ExecContext(ctx, query, append(args, kind, reason)...)
-	return err
+		seen := map[string]bool{}
+		for _, entry := range revoked {
+			if seen[entry.Subject] {
+				continue
+			}
+
+			seen[entry.Subject] = true
+
+			err := sealedInsert[TokenRevocation](
+				ctx,
+				db,
+				tx,
+				entry.Subject,
+				`
+				INSERT INTO token_revocations (subject, kind, user_id, reason, revoked_at, expires_at)
+				VALUES (
+					$1, $2, $3, $4, NOW(),
+					NOW() + make_interval(secs => GREATEST(3600, (SELECT COALESCE(MAX(token_duration), 0) FROM applications)))
+				)
+				ON CONFLICT (subject) DO UPDATE SET
+					kind = EXCLUDED.kind,
+					user_id = EXCLUDED.user_id,
+					reason = EXCLUDED.reason,
+					revoked_at = EXCLUDED.revoked_at,
+					expires_at = EXCLUDED.expires_at
+				`,
+				entry.Subject,
+				kind,
+				entry.UserID,
+				reason,
+			)
+
+			if err != nil {
+				return err
+			}
+		}
+
+		return nil
+	})
 }
 
 func (db *Database) RevokeSessionFamily(ctx context.Context, userID string, familyID string, reason RevocationReason) error {
@@ -130,7 +171,7 @@ func (db *Database) RevokeUserSessions(ctx context.Context, userID string, reaso
 	return tx.Commit()
 }
 
-func (db *Database) revokeUserSessions(ctx context.Context, execer sqlx.ExecerContext, userID string, reason RevocationReason) error {
+func (db *Database) revokeUserSessions(ctx context.Context, execer sqlx.ExtContext, userID string, reason RevocationReason) error {
 	if _, err := execer.ExecContext(ctx, `DELETE FROM sessions WHERE user_id = $1 OR impersonator_id = $1`, userID); err != nil {
 		return err
 	}
@@ -157,7 +198,7 @@ func (db *Database) RevokeOtherUserSessions(ctx context.Context, userID string, 
 	return tx.Commit()
 }
 
-func (db *Database) revokeOtherSessions(ctx context.Context, execer sqlx.ExecerContext, userID string, keepFamilyID string) error {
+func (db *Database) revokeOtherSessions(ctx context.Context, execer sqlx.ExtContext, userID string, keepFamilyID string) error {
 	if err := db.revokeAuthorizations(ctx, execer, &userID); err != nil {
 		return err
 	}
@@ -173,7 +214,7 @@ func (db *Database) revokeOtherSessions(ctx context.Context, execer sqlx.ExecerC
 	)
 }
 
-func (db *Database) revokeAuthorizations(ctx context.Context, execer sqlx.ExecerContext, userID *string) error {
+func (db *Database) revokeAuthorizations(ctx context.Context, execer sqlx.ExtContext, userID *string) error {
 	_, err := execer.ExecContext(
 		ctx,
 		`DELETE FROM authorization_codes WHERE redeemed_at IS NULL AND ($1::VARCHAR IS NULL OR user_id = $1 OR impersonator_id = $1)`,
@@ -198,7 +239,7 @@ func (db *Database) RevokeUserTokens(ctx context.Context, userID string, reason 
 	return db.revokeUser(ctx, db.DB(), userID, reason)
 }
 
-func (db *Database) revokeUser(ctx context.Context, execer sqlx.ExecerContext, userID string, reason RevocationReason) error {
+func (db *Database) revokeUser(ctx context.Context, execer sqlx.ExtContext, userID string, reason RevocationReason) error {
 	return db.revoke(
 		ctx,
 		execer,
@@ -213,7 +254,7 @@ func (db *Database) RevokeRoleTokens(ctx context.Context, roleID string, reason 
 	return db.revokeRole(ctx, db.DB(), roleID, reason)
 }
 
-func (db *Database) revokeRole(ctx context.Context, execer sqlx.ExecerContext, roleID string, reason RevocationReason) error {
+func (db *Database) revokeRole(ctx context.Context, execer sqlx.ExtContext, roleID string, reason RevocationReason) error {
 	return db.revoke(
 		ctx,
 		execer,
@@ -228,7 +269,7 @@ func (db *Database) RevokeAllTokens(ctx context.Context, reason RevocationReason
 	return db.revokeAll(ctx, db.DB(), reason)
 }
 
-func (db *Database) revokeAll(ctx context.Context, execer sqlx.ExecerContext, reason RevocationReason) error {
+func (db *Database) revokeAll(ctx context.Context, execer sqlx.ExtContext, reason RevocationReason) error {
 	return db.revoke(
 		ctx,
 		execer,
@@ -242,6 +283,7 @@ func (db *Database) revokeAll(ctx context.Context, execer sqlx.ExecerContext, re
 func (db *Database) GetTokenRevocationsSince(ctx context.Context, since time.Time) ([]TokenRevocation, error) {
 	return list[TokenRevocation](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM token_revocations WHERE revoked_at > $1 AND expires_at > NOW()`,
 		since,
@@ -251,6 +293,7 @@ func (db *Database) GetTokenRevocationsSince(ctx context.Context, since time.Tim
 func (db *Database) GetTokenRevocations(ctx context.Context, page int, limit int) []AdminTokenRevocation {
 	revocations, err := list[AdminTokenRevocation](
 		ctx,
+		db,
 		db.DB(),
 		`
 		SELECT token_revocations.*, users.name AS user_name

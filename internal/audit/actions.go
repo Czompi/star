@@ -101,7 +101,9 @@ const (
 	TokenRevoke    Action = "token.revoke"
 	TokenRevokeAll Action = "token.revoke_all"
 
-	AlertResolve Action = "alert.resolve"
+	AlertResolve       Action = "alert.resolve"
+	AlertTrustRecord   Action = "alert.trust_record"
+	AlertDiscardRecord Action = "alert.discard_record"
 
 	SettingsUpdate      Action = "settings.update"
 	BrandingUpdate      Action = "branding.update"
@@ -194,6 +196,8 @@ var Definitions = []Definition{
 	{TokenRevokeAll, "All access tokens revoked", "Tokens", SeverityCritical},
 
 	{AlertResolve, "Security alert resolved", "Security", SeverityNotice},
+	{AlertTrustRecord, "Tampered record trusted", "Security", SeverityCritical},
+	{AlertDiscardRecord, "Tampered record discarded", "Security", SeverityCritical},
 
 	{SettingsUpdate, "Server settings updated", "Settings", SeverityCritical},
 	{BrandingUpdate, "Branding updated", "Settings", SeverityInfo},

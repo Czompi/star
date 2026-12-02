@@ -8,12 +8,13 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"github.com/vinovest/sqlx"
+	"github.com/tubblelive/star/internal/tampering"
 )
 
 const ApplicationScopeKey = "scope"
 
 type ApplicationScope struct {
+	tampering.Seal
 	ID            string    `json:"id"`
 	ApplicationID string    `json:"application_id" db:"application_id"`
 	Name          string    `json:"name"`
@@ -24,13 +25,22 @@ type ApplicationScope struct {
 
 type OwnedApplicationScope struct {
 	ApplicationScope
-	ApplicationName      string `json:"application_name" db:"application_name"`
-	ApplicationNamespace string `json:"application_namespace" db:"application_namespace"`
+	ApplicationName      string `json:"application_name" db:"application_name" seal:"-"`
+	ApplicationNamespace string `json:"application_namespace" db:"application_namespace" seal:"-"`
+}
+
+func (s *ApplicationScope) SealTable() string {
+	return "application_scopes"
+}
+
+func (s *ApplicationScope) SealID() string {
+	return s.ID
 }
 
 func (db *Database) GetApplicationScopes(ctx context.Context, applicationID string) []ApplicationScope {
 	scopes, err := list[ApplicationScope](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM application_scopes WHERE application_id = $1 ORDER BY name ASC`,
 		applicationID,
@@ -49,6 +59,7 @@ func (db *Database) GetApplicationScopes(ctx context.Context, applicationID stri
 func (db *Database) GetAllApplicationScopes(ctx context.Context) []ApplicationScope {
 	scopes, err := list[ApplicationScope](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM application_scopes ORDER BY name ASC`,
 	)
@@ -64,8 +75,9 @@ func (db *Database) GetAllApplicationScopes(ctx context.Context) []ApplicationSc
 }
 
 func (db *Database) GetApplicationScopeByID(ctx context.Context, id string) *ApplicationScope {
-	scope, err := sqlx.OneContext[ApplicationScope](
+	scope, err := one[ApplicationScope](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM application_scopes WHERE id = $1 LIMIT 1`,
 		id,
@@ -82,8 +94,9 @@ func (db *Database) GetApplicationScopeByID(ctx context.Context, id string) *App
 }
 
 func (db *Database) GetApplicationScopeByName(ctx context.Context, name string) *ApplicationScope {
-	scope, err := sqlx.OneContext[ApplicationScope](
+	scope, err := one[ApplicationScope](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM application_scopes WHERE name = $1 LIMIT 1`,
 		name,
@@ -106,6 +119,7 @@ func (db *Database) GetApplicationScopesByNames(ctx context.Context, names []str
 
 	scopes, err := list[OwnedApplicationScope](
 		ctx,
+		db,
 		db.DB(),
 		`
 		SELECT scope.*, app.name AS application_name, app.namespace AS application_namespace
@@ -127,8 +141,11 @@ func (db *Database) GetApplicationScopesByNames(ctx context.Context, names []str
 }
 
 func (db *Database) CreateApplicationScope(ctx context.Context, scope *ApplicationScope) error {
-	_, err := db.DB().ExecContext(
+	return sealedInsert[ApplicationScope](
 		ctx,
+		db,
+		db.DB(),
+		scope.ID,
 		`
 		INSERT INTO application_scopes (
 			id, application_id, name, description, requestable, created_at
@@ -141,15 +158,15 @@ func (db *Database) CreateApplicationScope(ctx context.Context, scope *Applicati
 		scope.Requestable,
 		scope.CreatedAt,
 	)
-
-	return err
 }
 
 func (db *Database) UpdateApplicationScope(ctx context.Context, scope *ApplicationScope) error {
-	_, err := db.DB().ExecContext(
+	_, err := sealedUpdate[ApplicationScope](
 		ctx,
-		`UPDATE application_scopes SET name = $2, description = $3, requestable = $4 WHERE id = $1`,
-		scope.ID,
+		db,
+		db.DB(),
+		[]string{scope.ID},
+		`UPDATE application_scopes SET name = $1, description = $2, requestable = $3 WHERE id = ANY($4)`,
 		scope.Name,
 		scope.Description,
 		scope.Requestable,

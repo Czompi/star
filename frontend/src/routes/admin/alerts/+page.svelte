@@ -6,6 +6,7 @@
     import Badge, { type BadgeTone } from "@/components/badge.svelte";
     import Button from "@/components/button.svelte";
     import Card from "@/components/card.svelte";
+    import ConfirmModal from "@/components/confirm-modal.svelte";
     import Icon from "@/components/icon.svelte";
     import PageHeader from "@/components/page-header.svelte";
     import { hasPermission } from "@/index";
@@ -52,13 +53,41 @@
         load(1);
     };
 
-    const resolveAlert = async (alert: star.SecurityAlert) => {
+    const integrityKinds = [
+        "integrity.record.tampered",
+        "integrity.user.security_state_changed",
+    ];
+
+    const reviewable = (alert: star.SecurityAlert) =>
+        integrityKinds.includes(alert.kind) &&
+        typeof alert.data?.record === "string" &&
+        alert.data.record !== "" &&
+        alert.data.deleted !== true;
+
+    const resolutionMessages = {
+        resolve: "Marked the alert as resolved",
+        trust: "Trusted the record and resolved the alert",
+        discard: "Discarded the record and resolved the alert",
+    };
+
+    let trustModal = $state<ConfirmModal>();
+    let discardModal = $state<ConfirmModal>();
+    let selected = $state<star.SecurityAlert | null>(null);
+
+    const selectedRecord = $derived(String(selected?.data?.record ?? ""));
+    const selectedTable = $derived(String(selected?.data?.table ?? ""));
+
+    const resolveAlert = async (
+        alert: star.SecurityAlert,
+        action: keyof typeof resolutionMessages = "resolve",
+    ) => {
         resolving = alert.id;
-        const result = await star.resolveSecurityAlert(alert.id);
+        const result = await star.resolveSecurityAlert(alert.id, action);
         resolving = null;
 
         if ("error" in result) {
-            return toast.error(result.message);
+            toast.error(result.message);
+            return false;
         }
 
         alerts =
@@ -66,7 +95,15 @@
                 ? alerts.filter((it) => it.id !== alert.id)
                 : alerts.map((it) => (it.id === alert.id ? result : it));
 
-        toast.success("Marked the alert as resolved");
+        toast.success(resolutionMessages[action]);
+    };
+
+    const openIntegrityModal = (
+        alert: star.SecurityAlert,
+        modal: ConfirmModal | undefined,
+    ) => {
+        selected = alert;
+        modal?.open();
     };
 </script>
 
@@ -93,14 +130,16 @@
 <div class="flex flex-col gap-3">
     {#each alerts as alert (alert.id)}
         <Card class="flex flex-col gap-3 p-4">
-            <div class="flex items-start gap-3">
+            <div
+                class="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-3 sm:grid-cols-[auto_minmax(0,1fr)_auto]"
+            >
                 <Icon
                     icon={alert.resolved_at ? "shield-check" : "shield-exclamation"}
                     class="mt-0.5 shrink-0 text-lg {alert.resolved_at
                         ? 'text-muted'
                         : 'text-red-300'}"
                 />
-                <div class="min-w-0 flex-1">
+                <div class="min-w-0">
                     <div class="flex flex-wrap items-center gap-2">
                         <Badge tone={severityTones[alert.severity]}>
                             {alert.severity}
@@ -165,9 +204,30 @@
                         {/if}
                     </div>
                 </div>
-                {#if canResolve && !alert.resolved_at}
+                {#if canResolve && !alert.resolved_at && reviewable(alert)}
+                    <div class="col-start-2 flex flex-wrap gap-2 sm:col-start-3">
+                        {#if alert.kind === "integrity.record.tampered"}
+                            <Button
+                                variant="danger"
+                                disabled={resolving === alert.id}
+                                onclick={() =>
+                                    openIntegrityModal(alert, discardModal)}
+                            >
+                                Discard
+                            </Button>
+                        {/if}
+                        <Button
+                            variant="secondary"
+                            loading={resolving === alert.id}
+                            onclick={() => openIntegrityModal(alert, trustModal)}
+                        >
+                            Trust
+                        </Button>
+                    </div>
+                {:else if canResolve && !alert.resolved_at}
                     <Button
                         variant="secondary"
+                        class="col-start-2 justify-self-start sm:col-start-3"
                         loading={resolving === alert.id}
                         onclick={() => resolveAlert(alert)}
                     >
@@ -203,3 +263,33 @@
         </Button>
     {/if}
 </div>
+
+<ConfirmModal
+    bind:this={trustModal}
+    title="Trust this record?"
+    confirmLabel="Trust record"
+    onconfirm={() => (selected ? resolveAlert(selected, "trust") : false)}
+>
+    {#if selected?.kind === "integrity.user.security_state_changed"}
+        The user's current two-factor methods and suspensions are accepted as
+        they are now, and they can sign in again. Only do this once you have
+        checked that nothing was removed or added without their knowledge.
+    {:else}
+        The <span class="font-mono text-foreground">{selectedTable}</span>
+        record <span class="font-mono text-foreground">{selectedRecord}</span>
+        is signed again with its current contents and stops being ignored. Only
+        do this once you have checked that its contents are legitimate.
+    {/if}
+</ConfirmModal>
+
+<ConfirmModal
+    bind:this={discardModal}
+    title="Discard this record?"
+    confirmLabel="Discard record"
+    confirmText={selectedRecord}
+    onconfirm={() => (selected ? resolveAlert(selected, "discard") : false)}
+>
+    The <span class="font-mono text-foreground">{selectedTable}</span>
+    record is permanently deleted, along with anything that depends on it. Discarding
+    a user record deletes that user.
+</ConfirmModal>

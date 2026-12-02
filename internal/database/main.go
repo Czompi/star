@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/rand"
 	"time"
 
@@ -20,22 +21,14 @@ import (
 var alphabet = []rune("0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz")
 
 type Database struct {
-	config *config.Config
-	pool   *pgxpool.Pool
-	db     *sqlx.DB
+	config   *config.Config
+	pool     *pgxpool.Pool
+	db       *sqlx.DB
+	reporter *tamperReporter
 }
 
 func (db *Database) DB() *sqlx.DB {
 	return db.db
-}
-
-func list[T any](ctx context.Context, q sqlx.QueryerContext, query string, args ...any) ([]T, error) {
-	items, err := sqlx.ListContext[T](ctx, q, query, args...)
-	if items == nil {
-		items = []T{}
-	}
-
-	return items, err
 }
 
 func (db *Database) Close() {
@@ -67,33 +60,86 @@ func Connect(ctx context.Context, config *config.Config) (*Database, error) {
 		return nil, fmt.Errorf("failed to ping database: %w", err)
 	}
 
-	nativeDb := sql.OpenDB(stdlib.GetPoolConnector(pool))
-	sqlx := sqlx.NewDb(nativeDb, "pgx")
+	nativeDB := sql.OpenDB(stdlib.GetPoolConnector(pool))
+	sqlx := sqlx.NewDb(nativeDB, "pgx")
 
 	return &Database{
-		config: config,
-		pool:   pool,
-		db:     sqlx,
+		config:   config,
+		pool:     pool,
+		db:       sqlx,
+		reporter: newTamperReporter(),
 	}, nil
 }
 
-func Migrate(pool *Database) error {
-	db := sql.OpenDB(stdlib.GetPoolConnector(pool.pool))
-	defer db.Close()
-
+func openMigrations(pool *Database) (*sql.DB, error) {
 	goose.SetBaseFS(migrations.Filesystem)
 	goose.SetTableName("migrations")
 	goose.SetLogger(goose.NopLogger())
 
 	if err := goose.SetDialect("postgres"); err != nil {
-		return err
+		return nil, err
+	}
+
+	return sql.OpenDB(stdlib.GetPoolConnector(pool.pool)), nil
+}
+
+func (db *Database) hasPendingMigrations() (bool, error) {
+	conn, err := openMigrations(db)
+	if err != nil {
+		return false, err
+	}
+
+	defer conn.Close()
+
+	current, err := goose.GetDBVersion(conn)
+	if err != nil {
+		return false, err
+	}
+
+	available, err := goose.CollectMigrations(".", 0, goose.MaxVersion)
+	if err != nil {
+		return false, err
+	}
+
+	last, err := available.Last()
+	if err != nil {
+		return false, err
+	}
+
+	return last.Version > current, nil
+}
+
+func Migrate(pool *Database) (bool, error) {
+	db, err := openMigrations(pool)
+	if err != nil {
+		return false, err
+	}
+
+	defer db.Close()
+
+	before, err := goose.GetDBVersion(db)
+	if err != nil {
+		return false, err
 	}
 
 	if err := goose.Up(db, "."); err != nil && !errors.Is(err, goose.ErrAlreadyApplied) {
-		return err
+		return false, err
 	}
 
-	return nil
+	after, err := goose.GetDBVersion(db)
+	return after != before, err
+}
+
+func (db *Database) WarnInsecureRole(ctx context.Context) {
+	superuser, err := sqlx.OneContext[bool](ctx, db.DB(), `SELECT rolsuper FROM pg_roles WHERE rolname = current_user`)
+	if err != nil {
+		slog.Warn("unable to inspect the database role", "err", err)
+		return
+	}
+
+	if superuser {
+		slog.Warn("star is connected to the database as a superuser, use a dedicated role that only owns the star database")
+	}
 }
 
 // CreateID creates a random ID of the given kind. This is not cryptographically secure.

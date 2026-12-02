@@ -7,6 +7,7 @@
     import Icon from "@/components/icon.svelte";
     import Input from "@/components/input.svelte";
     import Modal from "@/components/modal.svelte";
+    import Notice from "@/components/notice.svelte";
     import { syncPasskeys } from "@/passkey";
     import PasskeyModal from "@/components/modals/mfa/passkey-modal.svelte";
     import TotpModal from "@/components/modals/mfa/totp-modal.svelte";
@@ -19,6 +20,7 @@
     let enableTotpModal = $state<TotpModal>();
     let disableTotpModal = $state<ConfirmModal>();
     let factors = $state<star.MFAMethod[]>([]);
+    let required = $state(false);
     let totpEnabled = $derived(factors.includes("totp"));
 
     let addPasskeyModal = $state<PasskeyModal>();
@@ -44,6 +46,7 @@
         if (!data) return toast.error("failed to fetch MFA factors");
 
         factors = data.factors;
+        required = data.required;
         passkeys = keys;
         remainingCodes = backup?.remaining ?? 0;
 
@@ -181,6 +184,18 @@
             account security.
         </div>
     </div>
+
+    {#if required}
+        <Notice
+            tone="danger"
+            icon="alert-triangle"
+            title="Required for administrators."
+            class="mt-4"
+        >
+            Your account has administrator access, which stays unavailable
+            until you add an authenticator app or a passkey.
+        </Notice>
+    {/if}
 
     <div class="my-4 flex flex-col gap-2">
         {@render factor(

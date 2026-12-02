@@ -27,6 +27,7 @@
   let lockoutDuration = $state(
     String(settings.current!.lockout_duration_minutes),
   );
+  let requireAdminMfa = $state(settings.current!.require_admin_mfa);
 
   const effectiveMinimumAge = $derived(trackBirthdays ? Number(minimumAge) : 0);
 
@@ -38,6 +39,7 @@
       Number(lockoutThreshold) !== settings.current!.lockout_threshold ||
       Number(lockoutWindow) !== settings.current!.lockout_window_minutes ||
       Number(lockoutDuration) !== settings.current!.lockout_duration_minutes ||
+      requireAdminMfa !== settings.current!.require_admin_mfa ||
       captchaProvider !== settings.current!.captcha_provider ||
       turnstileSiteKey.trim() !== settings.current!.turnstile_site_key ||
       turnstileSecretKey.trim() !== "",
@@ -91,6 +93,7 @@
       lockout_threshold: Number(lockoutThreshold),
       lockout_window_minutes: Number(lockoutWindow),
       lockout_duration_minutes: Number(lockoutDuration),
+      require_admin_mfa: requireAdminMfa,
       ...captchaChanges,
     });
 
@@ -108,6 +111,7 @@
     lockoutThreshold = String(settings.current!.lockout_threshold);
     lockoutWindow = String(settings.current!.lockout_window_minutes);
     lockoutDuration = String(settings.current!.lockout_duration_minutes);
+    requireAdminMfa = settings.current!.require_admin_mfa;
     captchaProvider = settings.current!.captcha_provider;
     turnstileSiteKey = settings.current!.turnstile_site_key;
     turnstileSecretKey = "";
@@ -147,6 +151,29 @@
         Make sure your own account has the
         <span class="font-mono">user:login:bypass</span>
         permission before signing out.
+      </Notice>
+    {/if}
+  </Card>
+
+  <Card
+    title="Administrator Security"
+    icon="shield-lock"
+    description="Extra requirements for accounts that can manage {$branding.name}."
+    class="flex flex-col gap-4"
+  >
+    <CheckboxCard
+      bind:checked={requireAdminMfa}
+      title="Require two-factor authentication for administrators"
+    >
+      Accounts with any administrator permission can still sign in to add a
+      factor, but can't use administrator access or sign in to other
+      applications until they have an authenticator app or a passkey.
+    </CheckboxCard>
+
+    {#if !requireAdminMfa}
+      <Notice icon="alert-triangle" title="Not recommended.">
+        A stolen administrator password is enough to take over this instance
+        and every application that signs in through it.
       </Notice>
     {/if}
   </Card>

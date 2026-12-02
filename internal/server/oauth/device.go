@@ -83,7 +83,7 @@ func DevicePollKey(ctx fiber.Ctx) string {
 		return ""
 	}
 
-	return cryptography.HMAC(deviceCode, common.GetState(ctx).Config.AppToken)
+	return common.GetState(ctx).Config.Keys.Hash(deviceCode)
 }
 
 func SlowDown(ctx fiber.Ctx) error {

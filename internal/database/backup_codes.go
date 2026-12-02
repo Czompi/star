@@ -4,14 +4,26 @@ import (
 	"context"
 	"time"
 
-	"github.com/tubblelive/star/internal/cryptography"
-	"github.com/vinovest/sqlx"
+	"github.com/lib/pq"
+	"github.com/tubblelive/star/internal/tampering"
 )
 
 const BackupCodeKey = "bkc"
 
-func (db *Database) hashBackupCode(code string) string {
-	return cryptography.HMAC(code, db.config.AppToken)
+type BackupCode struct {
+	tampering.Seal
+	ID        string    `json:"id"`
+	UserID    string    `json:"user_id" db:"user_id"`
+	Code      string    `json:"-"`
+	CreatedAt time.Time `json:"created_at" db:"created_at"`
+}
+
+func (b *BackupCode) SealTable() string {
+	return "backup_codes"
+}
+
+func (b *BackupCode) SealID() string {
+	return b.ID
 }
 
 func (db *Database) ReplaceBackupCodes(ctx context.Context, userID string, codes []string) error {
@@ -27,12 +39,16 @@ func (db *Database) ReplaceBackupCodes(ctx context.Context, userID string, codes
 	}
 
 	for _, code := range codes {
-		_, err := tx.ExecContext(
+		id := CreateID(BackupCodeKey)
+		err := sealedInsert[BackupCode](
 			ctx,
+			db,
+			tx,
+			id,
 			`INSERT INTO backup_codes (id, user_id, code, created_at) VALUES ($1, $2, $3, $4)`,
-			CreateID(BackupCodeKey),
+			id,
 			userID,
-			db.hashBackupCode(code),
+			db.config.Keys.Hash(code),
 			time.Now(),
 		)
 
@@ -45,13 +61,20 @@ func (db *Database) ReplaceBackupCodes(ctx context.Context, userID string, codes
 }
 
 func (db *Database) ConsumeBackupCode(ctx context.Context, userID string, code string) (bool, error) {
-	result, err := db.DB().ExecContext(
+	matches, err := list[BackupCode](
 		ctx,
-		`DELETE FROM backup_codes WHERE user_id = $1 AND code = $2`,
+		db,
+		db.DB(),
+		`SELECT * FROM backup_codes WHERE user_id = $1 AND code = ANY($2)`,
 		userID,
-		db.hashBackupCode(code),
+		pq.StringArray(db.config.Keys.Hashes(code)),
 	)
 
+	if err != nil || len(matches) == 0 {
+		return false, err
+	}
+
+	result, err := db.DB().ExecContext(ctx, `DELETE FROM backup_codes WHERE id = $1`, matches[0].ID)
 	if err != nil {
 		return false, err
 	}
@@ -61,12 +84,15 @@ func (db *Database) ConsumeBackupCode(ctx context.Context, userID string, code s
 }
 
 func (db *Database) CountBackupCodes(ctx context.Context, userID string) (int, error) {
-	return sqlx.OneContext[int](
+	codes, err := list[BackupCode](
 		ctx,
+		db,
 		db.DB(),
-		`SELECT COUNT(*) FROM backup_codes WHERE user_id = $1`,
+		`SELECT * FROM backup_codes WHERE user_id = $1`,
 		userID,
 	)
+
+	return len(codes), err
 }
 
 func (db *Database) DeleteBackupCodes(ctx context.Context, userID string) error {

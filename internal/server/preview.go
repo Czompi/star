@@ -8,7 +8,6 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/tubblelive/star/emails"
 	"github.com/tubblelive/star/internal/branding"
-	"github.com/tubblelive/star/internal/cryptography"
 	"github.com/tubblelive/star/internal/email"
 	"github.com/tubblelive/star/internal/server/common"
 	"github.com/tubblelive/star/internal/server/types"
@@ -41,14 +40,14 @@ func createEmailPreview(ctx fiber.Ctx) error {
 	}
 
 	return ctx.JSON(types.EmailPreviewResponse{
-		Ticket: cryptography.Sign("email-preview", payload, star.Config.AppToken),
+		Ticket: star.Config.Keys.Sign("email-preview", payload),
 	})
 }
 
 func renderEmailPreview(ctx fiber.Ctx) error {
 	star := common.GetState(ctx)
 
-	payload, valid := cryptography.Verify("email-preview", ctx.Query("ticket"), star.Config.AppToken)
+	payload, valid := star.Config.Keys.Verify("email-preview", ctx.Query("ticket"))
 	if !valid {
 		return fiber.NewError(400, "Invalid email preview ticket")
 	}

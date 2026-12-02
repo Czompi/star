@@ -11,6 +11,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 	"github.com/tubblelive/star/internal/birthday"
 	"github.com/tubblelive/star/internal/database"
+	"github.com/tubblelive/star/internal/mfa"
 	"github.com/tubblelive/star/internal/openid"
 	"github.com/tubblelive/star/internal/server/common"
 	"github.com/tubblelive/star/internal/session"
@@ -83,6 +84,12 @@ func refreshTokenGrant(ctx fiber.Ctx, form url.Values, application *database.App
 		return writeTokenError(ctx, 400, Oauth2ErrorInvalidGrant, "The user this refresh token was issued for can not access this application")
 	}
 
+	if required, err := mfa.IsEnrollmentRequired(ctx, star, user.ID); err != nil {
+		return err
+	} else if required {
+		return writeTokenError(ctx, 400, Oauth2ErrorInvalidGrant, "The user this refresh token was issued for must set up multi-factor authentication")
+	}
+
 	if star.Revocations.Revoked(time.Now().Unix(), current.FamilyID) {
 		return writeTokenError(ctx, 400, Oauth2ErrorInvalidGrant, "This refresh token has been revoked")
 	}
@@ -94,6 +101,8 @@ func refreshTokenGrant(ctx fiber.Ctx, form url.Values, application *database.App
 		return writeTokenError(ctx, 400, Oauth2ErrorInvalidGrant, "Unknown or expired refresh token")
 	} else if errors.Is(err, session.ErrUserSuspended) {
 		return writeTokenError(ctx, 400, Oauth2ErrorInvalidGrant, "The user this refresh token was issued for is suspended")
+	} else if errors.Is(err, session.ErrUserUnderReview) {
+		return writeTokenError(ctx, 400, Oauth2ErrorInvalidGrant, "The user this refresh token was issued for is pending an administrator review")
 	} else if errors.Is(err, session.ErrServiceAccount) {
 		return writeTokenError(ctx, 400, Oauth2ErrorInvalidGrant, "The user this refresh token was issued for is a service account")
 	} else if errors.Is(err, birthday.ErrAgeRestricted) {

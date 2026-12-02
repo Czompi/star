@@ -8,8 +8,7 @@ import (
 	"time"
 
 	"github.com/lib/pq"
-	"github.com/tubblelive/star/internal/cryptography"
-	"github.com/vinovest/sqlx"
+	"github.com/tubblelive/star/internal/tampering"
 )
 
 const DeviceAuthorizationKey = "dev"
@@ -23,6 +22,7 @@ const (
 )
 
 type DeviceAuthorization struct {
+	tampering.Seal
 	ID            string  `json:"id"`
 	ApplicationID string  `json:"application_id" db:"application_id"`
 	UserID        *string `json:"user_id" db:"user_id"`
@@ -40,15 +40,26 @@ type DeviceAuthorization struct {
 	FamilyID     *string `json:"family_id" db:"family_id"`
 
 	AuthenticatedAt *time.Time `json:"authenticated_at" db:"authenticated_at"`
-	LastPolledAt    time.Time  `json:"last_polled_at" db:"last_polled_at"`
+	LastPolledAt    time.Time  `json:"last_polled_at" db:"last_polled_at" seal:"-"`
 	CreatedAt       time.Time  `json:"created_at" db:"created_at"`
 	ExpiresAt       time.Time  `json:"expires_at" db:"expires_at"`
 	RedeemedAt      *time.Time `json:"redeemed_at" db:"redeemed_at"`
 }
 
+func (d *DeviceAuthorization) SealTable() string {
+	return "device_authorizations"
+}
+
+func (d *DeviceAuthorization) SealID() string {
+	return d.ID
+}
+
+func (d *DeviceAuthorization) SealDisposable() {}
+
 func (db *Database) GetDeviceAuthorizationByID(ctx context.Context, id string) *DeviceAuthorization {
-	authorization, err := sqlx.OneContext[DeviceAuthorization](
+	authorization, err := one[DeviceAuthorization](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM device_authorizations WHERE id = $1 LIMIT 1`,
 		id,
@@ -65,13 +76,12 @@ func (db *Database) GetDeviceAuthorizationByID(ctx context.Context, id string) *
 }
 
 func (db *Database) GetDeviceAuthorizationByDeviceCode(ctx context.Context, deviceCode string) *DeviceAuthorization {
-	hashed := cryptography.HMAC(deviceCode, db.config.AppToken)
-
-	authorization, err := sqlx.OneContext[DeviceAuthorization](
+	authorization, err := one[DeviceAuthorization](
 		ctx,
+		db,
 		db.DB(),
-		`SELECT * FROM device_authorizations WHERE device_code = $1 LIMIT 1`,
-		hashed,
+		`SELECT * FROM device_authorizations WHERE device_code = ANY($1) LIMIT 1`,
+		pq.StringArray(db.config.Keys.Hashes(deviceCode)),
 	)
 
 	if errors.Is(err, sql.ErrNoRows) {
@@ -85,13 +95,12 @@ func (db *Database) GetDeviceAuthorizationByDeviceCode(ctx context.Context, devi
 }
 
 func (db *Database) GetPendingDeviceAuthorization(ctx context.Context, userCode string) *DeviceAuthorization {
-	hashed := cryptography.HMAC(userCode, db.config.AppToken)
-
-	authorization, err := sqlx.OneContext[DeviceAuthorization](
+	authorization, err := one[DeviceAuthorization](
 		ctx,
+		db,
 		db.DB(),
-		`SELECT * FROM device_authorizations WHERE user_code = $1 AND status = $2 AND expires_at > $3 LIMIT 1`,
-		hashed,
+		`SELECT * FROM device_authorizations WHERE user_code = ANY($1) AND status = $2 AND expires_at > $3 LIMIT 1`,
+		pq.StringArray(db.config.Keys.Hashes(userCode)),
 		DeviceAuthorizationPending,
 		time.Now(),
 	)
@@ -109,6 +118,7 @@ func (db *Database) GetPendingDeviceAuthorization(ctx context.Context, userCode 
 func (db *Database) GetDeviceAuthorizationsByUserID(ctx context.Context, userID string) []DeviceAuthorization {
 	authorizations, err := list[DeviceAuthorization](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT * FROM device_authorizations WHERE user_id = $1 ORDER BY created_at DESC`,
 		userID,
@@ -123,8 +133,11 @@ func (db *Database) GetDeviceAuthorizationsByUserID(ctx context.Context, userID 
 }
 
 func (db *Database) CreateDeviceAuthorization(ctx context.Context, authorization *DeviceAuthorization) error {
-	_, err := db.DB().ExecContext(
+	err := sealedInsert[DeviceAuthorization](
 		ctx,
+		db,
+		db.DB(),
+		authorization.ID,
 		`
 		INSERT INTO device_authorizations (
 			id, application_id, device_code, user_code, scopes, status,
@@ -133,8 +146,8 @@ func (db *Database) CreateDeviceAuthorization(ctx context.Context, authorization
 		`,
 		authorization.ID,
 		authorization.ApplicationID,
-		cryptography.HMAC(authorization.DeviceCode, db.config.AppToken),
-		cryptography.HMAC(authorization.UserCode, db.config.AppToken),
+		db.config.Keys.Hash(authorization.DeviceCode),
+		db.config.Keys.Hash(authorization.UserCode),
 		authorization.Scopes,
 		authorization.Status,
 		authorization.Device,
@@ -149,59 +162,45 @@ func (db *Database) CreateDeviceAuthorization(ctx context.Context, authorization
 }
 
 func (db *Database) ApproveDeviceAuthorization(ctx context.Context, id string, userID string, scopes []string, authenticatedAt time.Time) (bool, error) {
-	result, err := db.DB().ExecContext(
+	affected, err := sealedUpdate[DeviceAuthorization](
 		ctx,
+		db,
+		db.DB(),
+		[]string{id},
 		`
 		UPDATE device_authorizations
 		SET status = $1, user_id = $2, scopes = $3, authenticated_at = $4
-		WHERE id = $5 AND status = $6 AND expires_at > $7
+		WHERE status = $5 AND expires_at > $6 AND id = ANY($7)
 		`,
 		DeviceAuthorizationApproved,
 		userID,
 		pq.StringArray(scopes),
 		authenticatedAt,
-		id,
 		DeviceAuthorizationPending,
 		time.Now(),
 	)
 
-	if err != nil {
-		return false, err
-	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-
-	return affected > 0, nil
+	return affected > 0, err
 }
 
 func (db *Database) DenyDeviceAuthorization(ctx context.Context, id string, userID string) (bool, error) {
-	result, err := db.DB().ExecContext(
+	affected, err := sealedUpdate[DeviceAuthorization](
 		ctx,
+		db,
+		db.DB(),
+		[]string{id},
 		`
 		UPDATE device_authorizations
 		SET status = $1, user_id = $2
-		WHERE id = $3 AND status = $4 AND expires_at > $5
+		WHERE status = $3 AND expires_at > $4 AND id = ANY($5)
 		`,
 		DeviceAuthorizationDenied,
 		userID,
-		id,
 		DeviceAuthorizationPending,
 		time.Now(),
 	)
 
-	if err != nil {
-		return false, err
-	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-
-	return affected > 0, nil
+	return affected > 0, err
 }
 
 func (db *Database) PollDeviceAuthorization(ctx context.Context, id string) (bool, error) {
@@ -231,36 +230,31 @@ func (db *Database) PollDeviceAuthorization(ctx context.Context, id string) (boo
 		return true, nil
 	}
 
-	_, err = db.DB().ExecContext(
+	_, err = sealedUpdate[DeviceAuthorization](
 		ctx,
-		`UPDATE device_authorizations SET last_polled_at = $1, poll_interval = poll_interval + 5 WHERE id = $2`,
+		db,
+		db.DB(),
+		[]string{id},
+		`UPDATE device_authorizations SET last_polled_at = $1, poll_interval = poll_interval + 5 WHERE id = ANY($2)`,
 		now,
-		id,
 	)
 
 	return false, err
 }
 
 func (db *Database) RedeemDeviceAuthorization(ctx context.Context, id string, familyID string) (bool, error) {
-	result, err := db.DB().ExecContext(
+	affected, err := sealedUpdate[DeviceAuthorization](
 		ctx,
-		`UPDATE device_authorizations SET redeemed_at = $1, family_id = $2 WHERE id = $3 AND status = $4 AND redeemed_at IS NULL`,
+		db,
+		db.DB(),
+		[]string{id},
+		`UPDATE device_authorizations SET redeemed_at = $1, family_id = $2 WHERE status = $3 AND redeemed_at IS NULL AND id = ANY($4)`,
 		time.Now(),
 		familyID,
-		id,
 		DeviceAuthorizationApproved,
 	)
 
-	if err != nil {
-		return false, err
-	}
-
-	affected, err := result.RowsAffected()
-	if err != nil {
-		return false, err
-	}
-
-	return affected > 0, nil
+	return affected > 0, err
 }
 
 func (db *Database) DeleteDeadDeviceAuthorizations(ctx context.Context) (int64, error) {

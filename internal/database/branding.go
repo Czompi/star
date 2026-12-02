@@ -5,8 +5,6 @@ import (
 	"database/sql"
 	"errors"
 	"time"
-
-	"github.com/vinovest/sqlx"
 )
 
 type BrandingLayout string
@@ -37,8 +35,9 @@ type BrandingLogo struct {
 }
 
 func (db *Database) GetBranding(ctx context.Context) (*Branding, error) {
-	branding, err := sqlx.OneContext[Branding](
+	branding, err := one[Branding](
 		ctx,
+		db,
 		db.DB(),
 		`
 		SELECT id, name, accent_color, heading_font, body_font, layout, support_email, privacy_url, terms_url, logo_updated_at
@@ -59,8 +58,9 @@ func (db *Database) GetBranding(ctx context.Context) (*Branding, error) {
 }
 
 func (db *Database) GetBrandingLogo(ctx context.Context) (*BrandingLogo, error) {
-	logo, err := sqlx.OneContext[BrandingLogo](
+	logo, err := one[BrandingLogo](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT logo, logo_type, logo_updated_at FROM branding WHERE logo IS NOT NULL LIMIT 1`,
 	)
@@ -120,8 +120,9 @@ func (db *Database) DeleteBrandingLogo(ctx context.Context) error {
 }
 
 func (db *Database) BrandingExists(ctx context.Context) bool {
-	exists, err := sqlx.OneContext[bool](
+	exists, err := one[bool](
 		ctx,
+		db,
 		db.DB(),
 		`SELECT EXISTS(SELECT 1 FROM branding LIMIT 1)`,
 	)

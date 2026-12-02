@@ -31,6 +31,7 @@ type AdminSettings struct {
 	LockoutThreshold       int                        `json:"lockout_threshold"`
 	LockoutWindowMinutes   int                        `json:"lockout_window_minutes"`
 	LockoutDurationMinutes int                        `json:"lockout_duration_minutes"`
+	RequireAdminMFA        bool                       `json:"require_admin_mfa"`
 }
 
 func TransformSettings(settings database.Settings, passwordSettings password.PasswordSetttings) AdminSettings {
@@ -58,6 +59,7 @@ func TransformSettings(settings database.Settings, passwordSettings password.Pas
 		LockoutThreshold:       settings.LockoutThreshold,
 		LockoutWindowMinutes:   settings.LockoutWindowMinutes,
 		LockoutDurationMinutes: settings.LockoutDurationMinutes,
+		RequireAdminMFA:        settings.RequireAdminMFA,
 	}
 }
 
