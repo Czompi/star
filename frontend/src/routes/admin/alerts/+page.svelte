@@ -8,6 +8,7 @@
     import Card from "@/components/card.svelte";
     import ConfirmModal from "@/components/confirm-modal.svelte";
     import Icon from "@/components/icon.svelte";
+    import Modal from "@/components/modal.svelte";
     import PageHeader from "@/components/page-header.svelte";
     import { hasPermission } from "@/index";
     import { tooltip } from "@/tooltip";
@@ -29,7 +30,9 @@
     let loaded = $state(false);
     let hasMore = $state(false);
     let expanded = $state<string | null>(null);
-    let resolving = $state<string | null>(null);
+    let resolving = $state<{ id: string; action: ResolutionAction } | null>(
+        null,
+    );
 
     const load = async (next: number) => {
         const result = await star.getSecurityAlerts(next, status);
@@ -70,18 +73,23 @@
         discard: "Discarded the record and resolved the alert",
     };
 
-    let trustModal = $state<ConfirmModal>();
+    type ResolutionAction = keyof typeof resolutionMessages;
+
+    let reviewModal = $state<Modal>();
     let discardModal = $state<ConfirmModal>();
     let selected = $state<star.SecurityAlert | null>(null);
 
     const selectedRecord = $derived(String(selected?.data?.record ?? ""));
     const selectedTable = $derived(String(selected?.data?.table ?? ""));
+    const reviewing = $derived(
+        resolving !== null && resolving.id === selected?.id,
+    );
 
     const resolveAlert = async (
         alert: star.SecurityAlert,
-        action: keyof typeof resolutionMessages = "resolve",
+        action: ResolutionAction = "resolve",
     ) => {
-        resolving = alert.id;
+        resolving = { id: alert.id, action };
         const result = await star.resolveSecurityAlert(alert.id, action);
         resolving = null;
 
@@ -96,14 +104,29 @@
                 : alerts.map((it) => (it.id === alert.id ? result : it));
 
         toast.success(resolutionMessages[action]);
+        return true;
     };
 
-    const openIntegrityModal = (
-        alert: star.SecurityAlert,
-        modal: ConfirmModal | undefined,
-    ) => {
+    const startResolve = (alert: star.SecurityAlert) => {
+        if (!reviewable(alert)) {
+            resolveAlert(alert);
+            return;
+        }
+
         selected = alert;
-        modal?.open();
+        reviewModal?.open();
+    };
+
+    const review = async (action: ResolutionAction) => {
+        if (!selected) return;
+
+        const resolved = await resolveAlert(selected, action);
+        if (resolved) reviewModal?.close();
+    };
+
+    const startDiscard = () => {
+        reviewModal?.close();
+        discardModal?.open();
     };
 </script>
 
@@ -204,32 +227,12 @@
                         {/if}
                     </div>
                 </div>
-                {#if canResolve && !alert.resolved_at && reviewable(alert)}
-                    <div class="col-start-2 flex flex-wrap gap-2 sm:col-start-3">
-                        {#if alert.kind === "integrity.record.tampered"}
-                            <Button
-                                variant="danger"
-                                disabled={resolving === alert.id}
-                                onclick={() =>
-                                    openIntegrityModal(alert, discardModal)}
-                            >
-                                Discard
-                            </Button>
-                        {/if}
-                        <Button
-                            variant="secondary"
-                            loading={resolving === alert.id}
-                            onclick={() => openIntegrityModal(alert, trustModal)}
-                        >
-                            Trust
-                        </Button>
-                    </div>
-                {:else if canResolve && !alert.resolved_at}
+                {#if canResolve && !alert.resolved_at}
                     <Button
                         variant="secondary"
                         class="col-start-2 justify-self-start sm:col-start-3"
-                        loading={resolving === alert.id}
-                        onclick={() => resolveAlert(alert)}
+                        loading={resolving?.id === alert.id}
+                        onclick={() => startResolve(alert)}
                     >
                         Resolve
                     </Button>
@@ -264,23 +267,77 @@
     {/if}
 </div>
 
-<ConfirmModal
-    bind:this={trustModal}
-    title="Trust this record?"
-    confirmLabel="Trust record"
-    onconfirm={() => (selected ? resolveAlert(selected, "trust") : false)}
->
-    {#if selected?.kind === "integrity.user.security_state_changed"}
-        The user's current two-factor methods and suspensions are accepted as
-        they are now, and they can sign in again. Only do this once you have
-        checked that nothing was removed or added without their knowledge.
-    {:else}
-        The <span class="font-mono text-foreground">{selectedTable}</span>
-        record <span class="font-mono text-foreground">{selectedRecord}</span>
-        is signed again with its current contents and stops being ignored. Only
-        do this once you have checked that its contents are legitimate.
-    {/if}
-</ConfirmModal>
+<Modal bind:this={reviewModal} button>
+    <div class="flex flex-col gap-6">
+        <div class="flex flex-col gap-1 pr-8">
+            <h1 class="text-xl font-semibold">Resolve this alert?</h1>
+            <div class="flex flex-col gap-2 text-sm text-muted">
+                {#if selected?.kind === "integrity.user.security_state_changed"}
+                    <p>
+                        Trusting accepts the user's current two-factor methods
+                        and suspensions as they are now, and they can sign in
+                        again. Only do this once you have checked that nothing
+                        was removed or added without their knowledge.
+                    </p>
+                    <p>
+                        Resolving without trusting only closes the alert, their
+                        sign-ins stay blocked.
+                    </p>
+                {:else}
+                    <p>
+                        Trusting signs the <span class="font-mono text-foreground"
+                            >{selectedTable}</span
+                        >
+                        record
+                        <span class="font-mono text-foreground"
+                            >{selectedRecord}</span
+                        > again with its current contents and it stops being ignored.
+                        Only do this once you have checked that its contents are
+                        legitimate.
+                    </p>
+                    <p>
+                        Discarding permanently deletes the record. Resolving
+                        without either only closes the alert, the record stays
+                        ignored.
+                    </p>
+                {/if}
+            </div>
+        </div>
+
+        <div class="flex flex-wrap items-center gap-2">
+            {#if selected?.kind === "integrity.record.tampered"}
+                <Button
+                    type="button"
+                    variant="danger"
+                    disabled={reviewing}
+                    onclick={startDiscard}
+                >
+                    Discard
+                </Button>
+            {/if}
+            <div class="ml-auto flex items-center gap-2">
+                <Button
+                    type="button"
+                    variant="secondary"
+                    loading={reviewing && resolving?.action === "resolve"}
+                    disabled={reviewing}
+                    onclick={() => review("resolve")}
+                >
+                    Resolve only
+                </Button>
+                <Button
+                    type="button"
+                    variant="primary"
+                    loading={reviewing && resolving?.action === "trust"}
+                    disabled={reviewing}
+                    onclick={() => review("trust")}
+                >
+                    Trust
+                </Button>
+            </div>
+        </div>
+    </div>
+</Modal>
 
 <ConfirmModal
     bind:this={discardModal}
