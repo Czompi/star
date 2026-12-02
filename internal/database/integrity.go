@@ -456,7 +456,10 @@ func (db *Database) refreshDigest(ctx context.Context, tx sqlx.ExtContext, userI
 	}
 
 	if !tampering.Verify(db.config.Keys, user) {
-		db.reportTampered(ctx, user, false)
+		if !db.config.AllowResigning {
+			db.reportTampered(ctx, user, false)
+		}
+
 		return nil
 	}
 

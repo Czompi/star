@@ -233,8 +233,12 @@ func baselineTable[E any, T sealable[E]](ctx context.Context, db *Database, plan
 			}
 		}
 
+		if len(stale) == 0 {
+			return nil
+		}
+
 		return db.transaction(ctx, db.DB(), func(tx sqlx.ExtContext) error {
-			return writeMACs[E, T](ctx, db, tx, stale)
+			return reseal[E, T](ctx, db, tx, idsOf[E, T](stale), stale)
 		})
 	})
 
