@@ -228,7 +228,7 @@
             <tbody>
                 {#each jobs as job (job.id)}
                     <tr
-                        class="cursor-pointer hover:bg-hover!"
+                        class="cursor-pointer hover:bg-background-200/40! dark:hover:bg-hover!"
                         onclick={() => {
                             selected = job;
                             detailsModal?.open();
@@ -314,7 +314,7 @@
 
             {#if selected.error_message}
                 <pre
-                    class="overflow-x-auto whitespace-pre-wrap rounded-md border border-red-400/30 bg-red-400/5 p-3 font-mono text-xs text-red-200">{selected.error_message}</pre>
+                    class="overflow-x-auto whitespace-pre-wrap rounded-md border border-danger-accent/30 bg-danger-accent/5 p-3 font-mono text-xs text-danger dark:border-red-400/30 dark:bg-red-400/5 dark:text-red-200">{selected.error_message}</pre>
             {/if}
 
             <dl class="grid grid-cols-2 gap-4 text-sm">

@@ -142,7 +142,7 @@
         </div>
     {:else if stage === "finished"}
         <div class="flex flex-col items-center gap-4 py-6 text-center">
-            <Icon icon="circle-check" class="text-4xl text-emerald-300" />
+            <Icon icon="circle-check" class="text-4xl text-success dark:text-emerald-300" />
             <div class="flex flex-col gap-1">
                 <h1 class="text-xl font-semibold">Backup restored</h1>
                 <p class="text-sm text-muted">

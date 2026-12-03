@@ -315,7 +315,7 @@
     <div class="overflow-x-auto">
         <table class="w-full text-sm">
             <thead>
-                <tr class="hover:bg-transparent">
+                <tr class="pointer-events-none">
                     <th class="px-4 py-2.5 text-xs font-medium text-muted select-none">
                         Event
                     </th>
@@ -332,10 +332,10 @@
             </thead>
             <tbody aria-busy={!loaded}>
                 {#each rows as group (group.day)}
-                    <tr class="bg-background hover:bg-background!">
+                    <tr class="pointer-events-none bg-background-200/60 dark:bg-background">
                         <td
                             colspan="4"
-                            class="px-4 py-1.5 text-xs font-medium text-muted select-none"
+                            class="px-4 py-1.5 text-xs font-medium text-foreground/80 dark:text-muted select-none"
                         >
                             {group.day}
                         </td>
@@ -345,7 +345,7 @@
                         {@const definition = definitionOf(log)}
                         {@const severity = definition?.severity ?? "info"}
                         <tr
-                            class="cursor-pointer hover:bg-background-200/50! {loaded
+                            class="cursor-pointer hover:bg-background-200/40! dark:hover:bg-background-200/50! {loaded
                                 ? ''
                                 : 'opacity-60'}"
                             onclick={() => openDetails(log)}

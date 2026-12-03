@@ -69,7 +69,7 @@
             <svg viewBox="0 0 10 10" class="size-2.5" aria-hidden="true">
                 <path
                     d="M2 2 L8 8 M8 2 L2 8"
-                    stroke="#d9434f"
+                    class="stroke-danger-accent dark:stroke-[#d9434f]"
                     stroke-width="2"
                     stroke-linecap="round"
                 />
@@ -112,7 +112,7 @@
                     {#if job.status === "failed"}
                         <path
                             d="M {center(index) - 4} {baseline - 12} L {center(index) + 4} {baseline - 4} M {center(index) + 4} {baseline - 12} L {center(index) - 4} {baseline - 4}"
-                            stroke="#d9434f"
+                            class="stroke-danger-accent dark:stroke-[#d9434f]"
                             stroke-width="2"
                             stroke-linecap="round"
                         />

@@ -124,7 +124,7 @@ hr {
 }
 
 table tr {
-  @apply not-last:border-b border-background-200 transition-colors hover:bg-background-200/40;
+  @apply not-last:border-b border-background-200 transition-colors hover:bg-background-200/40 dark:hover:bg-background/30;
 }
 
 table td {

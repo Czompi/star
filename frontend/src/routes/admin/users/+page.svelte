@@ -137,7 +137,7 @@
     <tbody>
       {#each users as user (user.id)}
         <tr
-          class="cursor-pointer hover:bg-hover"
+          class="cursor-pointer hover:bg-background-200/40 dark:hover:bg-hover"
           onclick={() =>
             goto(resolve("/admin/users/[user]", { user: user.id }))}
         >

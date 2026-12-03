@@ -201,7 +201,7 @@
         >
             {#if saved.encryption.configured}
                 <div class="flex flex-wrap items-center gap-3 rounded-lg border border-background-200 p-3">
-                    <Icon icon="shield-lock" class="text-lg text-emerald-300" />
+                    <Icon icon="shield-lock" class="text-lg text-success dark:text-emerald-300" />
                     <div class="flex min-w-0 flex-col">
                         <span class="text-sm">Passphrase set</span>
                         <span class="truncate font-mono text-xs text-muted">
