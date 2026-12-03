@@ -64,6 +64,8 @@ const (
 	ScopeAdminAlertsWrite      = "star:admin:alerts:write"
 	ScopeAdminAuditRead        = "star:admin:audit:read"
 	ScopeAdminAuditWrite       = "star:admin:audit:write"
+	ScopeAdminBackupsRead      = "star:admin:backups:read"
+	ScopeAdminBackupsWrite     = "star:admin:backups:write"
 )
 
 type ScopeDefinition struct {
@@ -271,6 +273,16 @@ var BuiltinScopes = []ScopeDefinition{
 	{
 		Name:        ScopeAdminAuditWrite,
 		Description: "Change the audit log retention and anonymization",
+		Restricted:  true,
+	},
+	{
+		Name:        ScopeAdminBackupsRead,
+		Description: "View backups and the backup settings",
+		Restricted:  true,
+	},
+	{
+		Name:        ScopeAdminBackupsWrite,
+		Description: "Create, delete, download and restore backups and change the backup settings",
 		Restricted:  true,
 	},
 }

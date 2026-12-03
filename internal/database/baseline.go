@@ -101,6 +101,7 @@ func tableOf[E any, T sealable[E]]() sealedTable {
 
 var sealedTables = []sealedTable{
 	tableOf[Settings](),
+	tableOf[BackupSettings](),
 	tableOf[Permission](),
 	tableOf[Role](),
 	tableOf[PermissionBinding](),

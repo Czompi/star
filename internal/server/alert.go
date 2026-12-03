@@ -110,6 +110,10 @@ func trustAlertRecord(ctx fiber.Ctx) error {
 		return fiber.NewError(400, "Only integrity alerts can trust a record")
 	}
 
+	if errors.Is(err, database.ErrRecordIntact) || errors.Is(err, database.ErrRecordMissing) {
+		return closeAlert(ctx, alert, audit.AlertResolve)
+	}
+
 	if err := recordActionError(err); err != nil {
 		return err
 	}

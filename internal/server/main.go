@@ -133,6 +133,28 @@ func CreateServer(star *state.StarServer) (*fiber.App, error) {
 	app.Use(compress.New())
 	app.Use(recover.New())
 
+	maintained := []string{"/api", "/oauth", "/oidc", "/.well-known"}
+	app.Use(func(ctx fiber.Ctx) error {
+		path := ctx.Path()
+		affected := path != "/api/status" && slices.ContainsFunc(maintained, func(prefix string) bool {
+			return path == prefix || strings.HasPrefix(path, prefix+"/")
+		})
+
+		if !affected {
+			return ctx.Next()
+		}
+
+		star.InFlight.Add(1)
+		defer star.InFlight.Add(-1)
+
+		if star.Restoring.Load() {
+			ctx.Set(fiber.HeaderRetryAfter, "30")
+			return fiber.NewError(503, "A backup is being restored, please try again shortly")
+		}
+
+		return ctx.Next()
+	})
+
 	app.Use(public, cors.New(cors.Config{
 		AllowCredentials: false,
 	}))
@@ -144,6 +166,7 @@ func CreateServer(star *state.StarServer) (*fiber.App, error) {
 
 	// API
 	api := app.Group("/api", middleware.RateLimit(100))
+	api.Get("/status", statusHandler)
 
 	api.Route("/email", emailRouter)
 	api.Route("/user", userRouter)
@@ -163,6 +186,7 @@ func CreateServer(star *state.StarServer) (*fiber.App, error) {
 	api.Route("/metrics", metricsRouter)
 	api.Route("/alert", alertRouter)
 	api.Route("/audit", auditRouter)
+	api.Route("/backup", backupRouter)
 
 	api.All("*", func(ctx fiber.Ctx) error {
 		// We don't want API routes to fallback to the frontend and send a 200

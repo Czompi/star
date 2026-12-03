@@ -146,6 +146,27 @@
                 },
               ]}
             />
+            <NavGroup
+              label="Backups"
+              icon="database"
+              items={[
+                {
+                  href: "/admin/backups/overview",
+                  label: "Overview",
+                  permission: "admin:backup:read",
+                },
+                {
+                  href: "/admin/backups/jobs",
+                  label: "Jobs",
+                  permission: "admin:backup:read",
+                },
+                {
+                  href: "/admin/backups/settings",
+                  label: "Settings",
+                  permission: "admin:backup:read",
+                },
+              ]}
+            />
             {#if hasPermission("admin:settings:read")}
               <NavGroup
                 label="Settings"

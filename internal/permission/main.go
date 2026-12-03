@@ -22,4 +22,5 @@ var BuiltinPermissions = []PermissionDefinition{
 	PermissionAdminReadKeys, PermissionAdminRotateKeys, PermissionAdminDeleteKeys,
 	PermissionAdminReadTokens, PermissionAdminRevokeTokens,
 	PermissionAdminReadMetrics, PermissionAdminReadAlerts, PermissionAdminResolveAlerts,
+	PermissionAdminReadBackups, PermissionAdminWriteBackups, PermissionAdminRestoreBackups,
 }

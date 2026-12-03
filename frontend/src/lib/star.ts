@@ -59,7 +59,10 @@ export type StarPermission =
   | "admin:alert:read"
   | "admin:alert:resolve"
   | "admin:audit:read"
-  | "admin:audit:write";
+  | "admin:audit:write"
+  | "admin:backup:read"
+  | "admin:backup:write"
+  | "admin:backup:restore";
 
 // Scopes issued by star itself, purely for typescript typings
 export type StarScope =
@@ -104,7 +107,9 @@ export type StarScope =
   | "star:admin:alerts:read"
   | "star:admin:alerts:write"
   | "star:admin:audit:read"
-  | "star:admin:audit:write";
+  | "star:admin:audit:write"
+  | "star:admin:backups:read"
+  | "star:admin:backups:write";
 
 export const api = ky.extend({
   prefixUrl: API_URL,
@@ -1126,6 +1131,102 @@ export const resolveSecurityAlert = async (
     .catch(orError);
 };
 
+export const getServerStatus = async () => {
+  return api
+    .get("api/status", { retry: 0 })
+    .json<ServerStatus>()
+    .catch(() => null);
+};
+
+export const getBackupOverview = async () => {
+  return api.get("api/backup/overview").json<BackupOverview>().catch(orError);
+};
+
+export const getBackupJobs = async (
+  page: number = 1,
+  kind: BackupJobKind | "" = "",
+) => {
+  const searchParams = new URLSearchParams();
+  searchParams.set("page", page.toString());
+  searchParams.set("limit", "20");
+  if (kind) searchParams.set("kind", kind);
+
+  return api
+    .get(`api/backup/jobs?${searchParams.toString()}`)
+    .json<BackupJob[]>()
+    .catch(orError);
+};
+
+export const createBackup = async () => {
+  return api.post("api/backup/jobs").json<BackupJob>().catch(orError);
+};
+
+export const deleteBackup = async (id: string) => {
+  return api
+    .delete(`api/backup/jobs/${encodeURIComponent(id)}`)
+    .json<{ success: boolean }>()
+    .catch(orError);
+};
+
+export const getBackupDownloadUrl = async (id: string) => {
+  return api
+    .post(`api/backup/jobs/${encodeURIComponent(id)}/download`)
+    .json<{ url: string }>()
+    .catch(orError);
+};
+
+export const restoreBackup = async (
+  id: string,
+  passphrase: string,
+  backupFirst: boolean,
+) => {
+  return api
+    .post(`api/backup/jobs/${encodeURIComponent(id)}/restore`, {
+      json: { passphrase, backup_first: backupFirst },
+    })
+    .json<BackupJob>()
+    .catch(orError);
+};
+
+export const syncBackups = async () => {
+  return api.post("api/backup/sync").json<BackupSyncResult>().catch(orError);
+};
+
+export const getBackupSettings = async () => {
+  return api.get("api/backup/settings").json<BackupSettings>().catch(orError);
+};
+
+export const updateBackupSettings = async (
+  changes: UpdateBackupSettingsRequest,
+) => {
+  return api
+    .patch("api/backup/settings", { json: changes })
+    .json<BackupSettings>()
+    .catch(orError);
+};
+
+export const testBackupStorage = async (
+  changes: UpdateBackupSettingsRequest,
+) => {
+  return api
+    .post("api/backup/settings/test", { json: changes })
+    .json<{ success: boolean }>()
+    .catch(orError);
+};
+
+export const setBackupPassphrase = async (
+  current: string,
+  passphrase: string,
+) => {
+  return api
+    .post("api/backup/passphrase", { json: { current, passphrase } })
+    .json<BackupPassphraseResult>()
+    .catch(orError);
+};
+
+export const downloadRecoveryKey = async () =>
+  exportData("api/backup/recovery-key");
+
 export const getDiscovery = async () => {
   return ky
     .get(getDiscoveryURL())
@@ -2037,4 +2138,101 @@ export interface AuditSettings {
 export interface UpdateAuditSettingsRequest {
   retention_days?: number;
   anonymize?: boolean;
+}
+
+export interface ServerStatus {
+  restoring: boolean;
+}
+
+export type BackupJobKind = "backup" | "restore";
+export type BackupTrigger = "schedule" | "manual" | "pre_restore" | "imported";
+export type BackupStatus = "running" | "succeeded" | "failed";
+export type BackupProvider = "disabled" | "s3";
+
+export interface BackupJob {
+  id: string;
+  kind: BackupJobKind;
+  trigger: BackupTrigger;
+  status: BackupStatus;
+  provider: BackupProvider;
+  object_key: string | null;
+  size_bytes: number;
+  data_bytes: number;
+  row_count: number;
+  schema_version: number;
+  key_id: string;
+  recipient: string;
+  star_version: string;
+  source_id: string | null;
+  created_by: string | null;
+  error_message: string | null;
+  started_at: string;
+  finished_at: string | null;
+}
+
+export interface BackupStats {
+  stored_count: number;
+  stored_bytes: number;
+  last_success_at: string | null;
+  last_failure_at: string | null;
+  failure_streak: number;
+  total_succeeded: number;
+  total_failed: number;
+  last_restore_at: string | null;
+  last_restore_from: string | null;
+}
+
+export interface BackupOverview {
+  configured: boolean;
+  encrypted: boolean;
+  storage: string;
+  schedule_hours: number;
+  next_run_at: string | null;
+  running: boolean;
+  stats: BackupStats;
+  recent: BackupJob[];
+}
+
+export interface BackupSettings {
+  provider: BackupProvider;
+  s3_endpoint: string;
+  s3_region: string;
+  s3_bucket: string;
+  s3_prefix: string;
+  s3_access_key: string;
+  has_s3_secret_key: boolean;
+  s3_path_style: boolean;
+  schedule_hours: number;
+  retention_count: number;
+  retention_days: number;
+  encryption: {
+    configured: boolean;
+    recipient: string;
+    fingerprint: string;
+  };
+  updated_at: string | null;
+}
+
+export type UpdateBackupSettingsRequest = Partial<{
+  provider: BackupProvider;
+  s3_endpoint: string;
+  s3_region: string;
+  s3_bucket: string;
+  s3_prefix: string;
+  s3_access_key: string;
+  s3_secret_key: string;
+  s3_path_style: boolean;
+  schedule_hours: number;
+  retention_count: number;
+  retention_days: number;
+}>;
+
+export interface BackupPassphraseResult {
+  connected: boolean;
+  settings: BackupSettings;
+}
+
+export interface BackupSyncResult {
+  imported: number;
+  rejected: number;
 }

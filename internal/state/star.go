@@ -24,6 +24,8 @@ type StarServer struct {
 	GeoService geolocation.Service
 	WebAuthn   *webauthn.WebAuthn
 	StartedAt  time.Time
+	Restoring  atomic.Bool
+	InFlight   atomic.Int64
 
 	// Cached data
 	Settings    atomic.Pointer[database.Settings]

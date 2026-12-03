@@ -119,3 +119,18 @@ var PermissionAdminResolveAlerts = PermissionDefinition{
 	Name:        "admin:alert:resolve",
 	Description: "Allows resolving security alerts",
 }
+
+var PermissionAdminReadBackups = PermissionDefinition{
+	Name:        "admin:backup:read",
+	Description: "Allows viewing backups, their schedule and the backup storage settings",
+}
+
+var PermissionAdminWriteBackups = PermissionDefinition{
+	Name:        "admin:backup:write",
+	Description: "Allows creating and deleting backups and changing the backup settings and passphrase",
+}
+
+var PermissionAdminRestoreBackups = PermissionDefinition{
+	Name:        "admin:backup:restore",
+	Description: "Allows downloading backups and restoring them, which replaces all current data",
+}
