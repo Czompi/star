@@ -17,7 +17,7 @@
     <Captcha onsuccess={onsolve} onerror={(message) => (error = message)} />
 
     {#if error}
-        <p role="alert" class="text-sm text-red-300 text-center">{error}</p>
+        <p role="alert" class="text-sm text-danger text-center">{error}</p>
     {/if}
 </div>
 

@@ -7,7 +7,7 @@
 <div
     class="flex flex-col gap-6 items-center justify-center text-center min-h-dvh px-4"
 >
-    <Icon icon="error-404" class="text-5xl text-primary/60" />
+    <Icon icon="error-404" class="text-5xl text-primary-text/60" />
     <div class="flex flex-col gap-2">
         <h1 class="text-5xl font-semibold">Page not found</h1>
         <p class="text-sm text-muted max-w-md">

@@ -30,7 +30,7 @@
                 aria-label="Remove {redirectUri}"
                 {@attach tooltip("Remove redirect URI")}
                 onclick={() => removeModal?.open()}
-                class="inline-flex items-center justify-center rounded p-0.5 text-muted transition-colors hover:text-red-300"
+                class="inline-flex items-center justify-center rounded p-0.5 text-muted transition-colors hover:text-danger"
             >
                 <Icon icon="trash" />
             </button>

@@ -236,7 +236,7 @@
 
 {#snippet banner()}
     <div
-        class="w-full flex items-center gap-2 rounded-lg border border-blue-400/30 bg-blue-500/10 px-4 py-3 text-sm text-blue-200"
+        class="w-full flex items-center gap-2 rounded-lg border border-banner-border/30 bg-banner-background/10 px-4 py-3 text-sm text-banner-text"
     >
         <Icon icon="alert-circle" class="text-lg shrink-0" />
         <span>{notice}</span>
@@ -252,7 +252,7 @@
     {#if error}
         <div
             role="alert"
-            class="mb-6 flex items-start gap-2 rounded-lg border border-red-400/30 bg-red-400/5 px-3 py-2 text-sm text-red-300"
+            class="mb-6 flex items-start gap-2 rounded-lg border border-danger-accent/30 bg-danger-accent/5 px-3 py-2 text-sm text-danger"
         >
             <Icon icon="alert-triangle" class="mt-0.5 shrink-0" />
             <span>{error}</span>

@@ -35,8 +35,8 @@
         class={cn(
             base,
             "group transition-colors outline-none",
-            "not-disabled:hover:border-red-400/60 not-disabled:hover:text-red-200",
-            "focus-visible:border-red-400/60 focus-visible:text-red-200",
+            "not-disabled:hover:border-danger-accent/60 not-disabled:hover:text-danger-strong",
+            "focus-visible:border-danger-accent/60 focus-visible:text-danger-strong",
             pending && "opacity-50",
         )}
     >
@@ -45,7 +45,7 @@
             class="grid grid-cols-[0fr] transition-[grid-template-columns] duration-150 group-not-disabled:group-hover:grid-cols-[1fr] group-focus-visible:grid-cols-[1fr]"
         >
             <span class="overflow-hidden">
-                <Icon icon="x" class="ml-1 text-red-300" />
+                <Icon icon="x" class="ml-1 text-danger" />
             </span>
         </span>
     </button>

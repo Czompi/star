@@ -46,7 +46,7 @@
         {#if stat.href && stat.value && hasPermission("admin:alert:read")}
           <a
             href={stat.href}
-            class="text-sm text-primary hover:text-primary/80 transition-colors"
+            class="text-sm text-primary-text hover:text-primary-text/80 transition-colors"
           >
             Review
           </a>

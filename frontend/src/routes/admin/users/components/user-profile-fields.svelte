@@ -52,7 +52,7 @@
 <div class="grid gap-2">
     <Label for="{uid}-email" class="gap-0.5 select-none">
         Email
-        <span class="text-red-400" aria-hidden="true">*</span>
+        <span class="text-danger-accent" aria-hidden="true">*</span>
     </Label>
     <Input
         bind:value={profile.email}

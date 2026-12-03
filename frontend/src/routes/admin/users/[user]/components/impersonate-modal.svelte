@@ -198,7 +198,7 @@
                                 </Badge>
                             {/if}
                             {#if active}
-                                <Icon icon="check" class="text-primary" />
+                                <Icon icon="check" class="text-primary-text" />
                             {/if}
                         </button>
                     {/each}

@@ -18,7 +18,7 @@
 <ul class={cn("flex flex-col gap-3", className)}>
     {#each visible as entry (entry.scope)}
         <li class="flex items-start gap-3 text-sm">
-            <Icon icon="check" class="text-emerald-300 mt-0.5" />
+            <Icon icon="check" class="text-success mt-0.5" />
             <span class="min-w-0">{entry.description}</span>
         </li>
     {:else}

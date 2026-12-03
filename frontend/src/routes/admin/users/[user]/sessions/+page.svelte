@@ -106,7 +106,7 @@
             {#if canDelete}
                 <Button
                     variant="ghost"
-                    class="text-xs text-red-300 whitespace-nowrap"
+                    class="text-xs text-danger whitespace-nowrap"
                     loading={pendingSession === session.id}
                     disabled={pendingSession != null}
                     onclick={() => invalidate(session)}

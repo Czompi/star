@@ -43,7 +43,7 @@
     <BirthdayField bind:value={birthday} required />
 
     {#if error}
-        <p role="alert" class="mt-3 text-sm text-red-300">{error}</p>
+        <p role="alert" class="mt-3 text-sm text-danger">{error}</p>
     {/if}
 
     <div class="mt-6 flex items-center justify-between gap-2">

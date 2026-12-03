@@ -52,7 +52,7 @@
     <button
       type="button"
       aria-label="Close navigation"
-      class="md:hidden fixed inset-0 z-40 bg-black/60 animate-in fade-in-0"
+      class="md:hidden fixed inset-0 z-40 bg-overlay/60 animate-in fade-in-0"
       onclick={() => (mobileOpen = false)}
     ></button>
   {/if}
@@ -168,7 +168,7 @@
       </div>
 
       <div class="mt-auto px-3 py-2">
-        <NavItem href="/logout" class="rounded-xl p-3 hover:bg-red-400/5">
+        <NavItem href="/logout" class="rounded-xl p-3 hover:bg-danger-accent/5">
           <Icon icon="logout" class="text-base" />
           Sign out
         </NavItem>

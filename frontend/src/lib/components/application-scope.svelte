@@ -102,7 +102,7 @@
                 {@attach tooltip("Remove scope")}
                 onclick={() => deleteModal?.open()}
             >
-                <Icon icon="trash" class="text-red-300" />
+                <Icon icon="trash" class="text-danger" />
             </Button>
         {/if}
     {/snippet}

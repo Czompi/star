@@ -134,7 +134,7 @@
             {/if}
 
             {#if issue}
-                <p class="flex items-start gap-2 text-sm text-red-300">
+                <p class="flex items-start gap-2 text-sm text-danger">
                     <Icon icon="alert-triangle" class="mt-0.5" />
                     {issue}
                 </p>

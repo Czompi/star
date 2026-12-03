@@ -65,7 +65,7 @@
             <p
                 class={ownerRequired
                     ? "text-muted text-sm mt-1"
-                    : "text-red-300 text-sm mt-1"}
+                    : "text-danger text-sm mt-1"}
             >
                 {error}
             </p>

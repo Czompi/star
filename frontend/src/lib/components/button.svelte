@@ -44,7 +44,7 @@
         primary: "bg-primary text-primary-foreground not-disabled:hover:bg-primary/80",
         secondary:
             "bg-transparent border border-background-200 text-foreground not-disabled:hover:bg-background-200",
-        danger: "bg-transparent border border-red-300/80 text-foreground not-disabled:hover:bg-red-400/30 text-red-300",
+        danger: "bg-transparent border border-danger/80 text-foreground not-disabled:hover:bg-danger-accent/30 text-danger",
         ghost: "bg-transparent text-foreground hover:bg-background-200",
         icon: "p-2 bg-transparent not-disabled:hover:bg-background-200",
     } as const;
@@ -53,7 +53,7 @@
 {#if href}
     <a
         class={cn(
-            "px-3 py-1.5 rounded-lg text-sm transition-all not-disabled:active:scale-95 flex items-center gap-2 not-disabled:cursor-pointer disabled:brightness-50",
+            "px-3 py-1.5 rounded-lg text-sm transition-all not-disabled:active:scale-95 flex items-center gap-2 not-disabled:cursor-pointer disabled:opacity-50 dark:disabled:opacity-100 dark:disabled:brightness-50",
             variants[variant ?? "primary"],
             className,
         )}
@@ -68,7 +68,7 @@
 {:else}
     <button
         class={cn(
-            "px-3 py-1.5 rounded-lg text-sm transition-all not-disabled:active:scale-95 flex items-center gap-2 not-disabled:cursor-pointer disabled:brightness-50 justify-center",
+            "px-3 py-1.5 rounded-lg text-sm transition-all not-disabled:active:scale-95 flex items-center gap-2 not-disabled:cursor-pointer disabled:opacity-50 dark:disabled:opacity-100 dark:disabled:brightness-50 justify-center",
             variants[variant ?? "primary"],
             className,
         )}

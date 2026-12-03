@@ -168,7 +168,7 @@
             Specify the name of a <a
               href="https://tabler.io/icons"
               target="_blank"
-              class="text-blue-400/70 hover:text-blue-400"
+              class="text-link/70 hover:text-link"
             >
               Tabler icon
             </a>
@@ -209,7 +209,7 @@
         </label>
 
         <label
-          class="flex items-start gap-3 rounded-lg border border-background-200 p-3 transition-colors has-checked:border-red-400/40 has-checked:bg-red-400/5 has-enabled:cursor-pointer has-enabled:hover:bg-hover"
+          class="flex items-start gap-3 rounded-lg border border-background-200 p-3 transition-colors has-checked:border-danger-accent/40 has-checked:bg-danger-accent/5 has-enabled:cursor-pointer has-enabled:hover:bg-hover"
         >
           <Checkbox
             class="mt-0.5"

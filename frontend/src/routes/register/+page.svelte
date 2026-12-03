@@ -152,7 +152,7 @@
                     onerror={(e) => (captchaError = e)}
                 />
                 {#if captchaError}
-                    <span class="text-red-300 text-center text-sm">
+                    <span class="text-danger text-center text-sm">
                         {captchaError}
                     </span>
                 {/if}
@@ -212,7 +212,7 @@
                         {#if usernameIssue}
                             <p
                                 id="username-issue"
-                                class="text-xs text-red-300"
+                                class="text-xs text-danger"
                             >
                                 {usernameIssue}
                             </p>
@@ -261,7 +261,7 @@
                 </div>
 
                 {#if error}
-                    <span class="text-red-300 mt-2 block">{error}</span>
+                    <span class="text-danger mt-2 block">{error}</span>
                 {/if}
             </div>
             <div class="flex-col gap-2 flex">
@@ -273,7 +273,7 @@
                     Already have an account?
                     <a
                         href="/login"
-                        class="text-primary hover:text-primary/80 transition-colors"
+                        class="text-primary-text hover:text-primary-text/80 transition-colors"
                     >
                         Log in
                     </a>

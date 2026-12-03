@@ -282,7 +282,7 @@
                 >
                     Continue
                 </span>
-                <span class="text-sm text-primary select-none">
+                <span class="text-sm text-primary-text select-none">
                     Create an account
                 </span>
             </div>
@@ -353,7 +353,7 @@
                             <span class="text-xs text-muted select-none">{option.description}</span>
                         </div>
                         {#if layout === option.value}
-                            <Icon icon="circle-check-filled" class="text-primary text-base shrink-0" />
+                            <Icon icon="circle-check-filled" class="text-primary-text text-base shrink-0" />
                         {/if}
                     </div>
                 </label>

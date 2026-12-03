@@ -129,7 +129,7 @@
                             class="flex flex-col items-center gap-6 sm:flex-row sm:items-start"
                         >
                             <div
-                                class="flex size-44 shrink-0 items-center justify-center rounded-xl bg-white p-2"
+                                class="flex size-44 shrink-0 items-center justify-center rounded-xl bg-qr-background p-2"
                             >
                                 {#if enrollment}
                                     <QrCode
@@ -140,7 +140,7 @@
                                     />
                                 {:else}
                                     <div
-                                        class="size-full animate-pulse rounded-lg bg-black/10"
+                                        class="size-full animate-pulse rounded-lg bg-overlay/10"
                                     ></div>
                                 {/if}
                             </div>
@@ -173,7 +173,7 @@
                                     {:else if enrollError}
                                         <p
                                             role="alert"
-                                            class="text-sm text-red-300"
+                                            class="text-sm text-danger"
                                         >
                                             {enrollError}
                                         </p>
@@ -209,7 +209,7 @@
                             {#if verifyError}
                                 <p
                                     role="alert"
-                                    class="text-sm text-red-300 text-center"
+                                    class="text-sm text-danger text-center"
                                 >
                                     {verifyError}
                                 </p>

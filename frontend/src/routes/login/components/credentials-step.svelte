@@ -87,7 +87,7 @@
                 New user?
                 <a
                     href="/register"
-                    class="text-primary hover:text-primary/80 transition-colors"
+                    class="text-primary-text hover:text-primary-text/80 transition-colors"
                 >
                     Create an account
                 </a>
@@ -98,7 +98,7 @@
     {#if !lockUsername}
         <a
             href="/forgot-password"
-            class="col-start-2 row-start-3 mt-6 mb-2 text-sm text-primary hover:text-primary/80 transition-colors"
+            class="col-start-2 row-start-3 mt-6 mb-2 text-sm text-primary-text hover:text-primary-text/80 transition-colors"
         >
             Forgot password?
         </a>

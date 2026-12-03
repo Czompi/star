@@ -164,7 +164,7 @@
                                     aria-label="Delete {key.id}"
                                     onclick={() => confirmDelete(key)}
                                 >
-                                    <Icon icon="trash" class="text-red-300" />
+                                    <Icon icon="trash" class="text-danger" />
                                 </Button>
                             {/if}
                         </td>

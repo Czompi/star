@@ -100,7 +100,7 @@
                             ? confirmRemove(connection)
                             : connect(connection)}
                     class={cn(
-                        "flex min-h-14 w-full min-w-0 items-center gap-3 rounded-lg border border-background-200 px-3 py-2 text-left text-sm transition-colors duration-500 not-disabled:cursor-pointer not-disabled:hover:bg-background-200 disabled:brightness-50",
+                        "flex min-h-14 w-full min-w-0 items-center gap-3 rounded-lg border border-background-200 px-3 py-2 text-left text-sm transition-colors duration-500 not-disabled:cursor-pointer not-disabled:hover:bg-background-200 disabled:opacity-50 dark:disabled:opacity-100 dark:disabled:brightness-50",
                         highlighted === connection.id && "bg-background-200",
                     )}
                 >
@@ -121,7 +121,7 @@
                         </span>
                         <Icon
                             icon="check"
-                            class="ml-auto shrink-0 text-emerald-300"
+                            class="ml-auto shrink-0 text-success"
                         />
                     {:else}
                         <span class="truncate">

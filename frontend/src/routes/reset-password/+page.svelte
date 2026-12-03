@@ -87,7 +87,7 @@
     {:else if invalid}
         <div class="flex flex-col">
             <h1 class="text-lg">Unable to reset your password</h1>
-            <p class="text-red-300 text-sm mt-1">{invalid}</p>
+            <p class="text-danger text-sm mt-1">{invalid}</p>
         </div>
         <div class="mt-6 flex flex-col gap-2">
             <Button class="w-full" onclick={() => goto("/forgot-password")}>
@@ -112,7 +112,7 @@
         {#if error}
             <div
                 role="alert"
-                class="mb-6 flex items-start gap-2 rounded-lg border border-red-400/30 bg-red-400/5 px-3 py-2 text-sm text-red-300"
+                class="mb-6 flex items-start gap-2 rounded-lg border border-danger-accent/30 bg-danger-accent/5 px-3 py-2 text-sm text-danger"
             >
                 <Icon icon="alert-triangle" class="mt-0.5 shrink-0" />
                 <span>{error}</span>

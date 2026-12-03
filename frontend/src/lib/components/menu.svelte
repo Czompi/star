@@ -108,7 +108,7 @@
         onbeforetoggle={handleBeforeToggle}
         ontoggle={handleToggle}
         onkeydown={handleKeydown}
-        class="fixed inset-auto m-0 min-w-48 rounded-lg border border-background-200 bg-background-100 p-1 text-sm text-foreground shadow-xl shadow-black/40"
+        class="fixed inset-auto m-0 min-w-48 rounded-lg border border-background-200 bg-background-100 p-1 text-sm text-foreground shadow-xl shadow-overlay/40"
     >
         {#each items as item, index (item.label)}
             {#if index > 0 && item.group !== items[index - 1].group}
@@ -120,7 +120,7 @@
                 onclick={() => select(item)}
                 class={cn(
                     "flex w-full items-center gap-2 rounded-md px-2 py-1.5 text-left outline-none hover:bg-background-200 focus-visible:bg-background-200",
-                    item.danger && "text-red-300 hover:bg-red-400/10 focus-visible:bg-red-400/10",
+                    item.danger && "text-danger hover:bg-danger-accent/10 focus-visible:bg-danger-accent/10",
                 )}
             >
                 {#if item.icon}

@@ -85,7 +85,7 @@
             </div>
         </div>
         <div class="mt-4 flex flex-row gap-4 items-center">
-            <p class="ml-auto text-red-400/70 text-right">{error}</p>
+            <p class="ml-auto text-danger-accent/70 text-right">{error}</p>
             <Button {loading} onclick={changePassword}>Change Password</Button>
         </div>
     </form>

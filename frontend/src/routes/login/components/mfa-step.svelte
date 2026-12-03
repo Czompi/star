@@ -115,13 +115,13 @@
     {/if}
 
     {#if error}
-        <p role="alert" class="text-sm text-red-300 text-center">{error}</p>
+        <p role="alert" class="text-sm text-danger text-center">{error}</p>
     {/if}
 
     {#each alternatives as alternative (alternative)}
         <button
             type="button"
-            class="text-sm text-primary transition-colors hover:text-primary/80"
+            class="text-sm text-primary-text transition-colors hover:text-primary-text/80"
             onclick={() => switchMethod(alternative)}
         >
             {{

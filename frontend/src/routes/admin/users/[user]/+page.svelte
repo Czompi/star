@@ -272,12 +272,12 @@
                         <span class="text-muted">Unknown</span>
                     {:else if user.password_algorithm === configuredAlgorithm}
                         <span class="flex items-center gap-2">
-                            <Icon icon="check" class="text-emerald-300" />
+                            <Icon icon="check" class="text-success" />
                             Up to date
                         </span>
                     {:else}
                         <span class="flex items-center gap-2">
-                            <Icon icon="clock" class="text-amber-300" />
+                            <Icon icon="clock" class="text-warning" />
                             Moves to {PASSWORD_ALGORITHMS[configuredAlgorithm].label}
                             at next sign in
                         </span>

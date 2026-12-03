@@ -139,7 +139,7 @@
                                                     "/admin/users/[user]",
                                                     { user: revocation.user_id },
                                                 )}
-                                                class="truncate hover:text-primary transition-colors"
+                                                class="truncate hover:text-primary-text transition-colors"
                                             >
                                                 {revocation.user_name ??
                                                     revocation.user_id}

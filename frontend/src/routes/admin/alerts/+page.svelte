@@ -137,7 +137,7 @@
                     icon={alert.resolved_at ? "shield-check" : "shield-exclamation"}
                     class="mt-0.5 shrink-0 text-lg {alert.resolved_at
                         ? 'text-muted'
-                        : 'text-red-300'}"
+                        : 'text-danger'}"
                 />
                 <div class="min-w-0">
                     <div class="flex flex-wrap items-center gap-2">

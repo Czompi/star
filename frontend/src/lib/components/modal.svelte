@@ -57,7 +57,7 @@
     oncancel={handleCancel}
     onclick={handleClick}
     class={cn(
-        "fixed inset-0 m-auto h-fit max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] rounded-lg border border-background-200 bg-background-100 p-0 text-foreground backdrop:bg-black/70 sm:w-lg",
+        "fixed inset-0 m-auto h-fit max-h-[calc(100dvh-2rem)] w-[calc(100%-2rem)] rounded-lg border border-background-200 bg-background-100 p-0 text-foreground backdrop:bg-overlay/70 sm:w-lg",
         className,
     )}
 >

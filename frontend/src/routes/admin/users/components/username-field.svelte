@@ -16,7 +16,7 @@
 <div class="grid gap-2">
     <Label for="{uid}-username" class="gap-0.5 select-none">
         Username
-        <span class="text-red-400" aria-hidden="true">*</span>
+        <span class="text-danger-accent" aria-hidden="true">*</span>
     </Label>
     <Input
         bind:value
@@ -28,7 +28,7 @@
         required
     />
     {#if issue}
-        <p id="{uid}-username-issue" class="text-xs text-red-300">
+        <p id="{uid}-username-issue" class="text-xs text-danger">
             {issue}
         </p>
     {/if}

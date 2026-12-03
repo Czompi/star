@@ -1,11 +1,11 @@
 <script lang="ts" module>
     const tones = {
         neutral: "border-background-200 text-foreground/80",
-        primary: "border-primary/40 text-primary",
-        success: "border-emerald-400/30 text-emerald-300",
-        warning: "border-amber-400/30 text-amber-300",
-        danger: "border-red-400/30 text-red-300",
-        info: "border-sky-400/30 text-sky-300",
+        primary: "border-primary/40 text-primary-text",
+        success: "border-success-accent/30 text-success",
+        warning: "border-warning-accent/30 text-warning",
+        danger: "border-danger-accent/30 text-danger",
+        info: "border-info-accent/30 text-info",
     } as const;
 
     export type BadgeTone = keyof typeof tones;

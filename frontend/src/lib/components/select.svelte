@@ -170,7 +170,7 @@
     tabindex="-1"
     onbeforetoggle={handleBeforeToggle}
     ontoggle={handleToggle}
-    class="fixed inset-auto m-0 max-h-64 overflow-y-auto overscroll-contain rounded-lg border border-background-200 bg-background-100 p-1 text-sm text-foreground shadow-xl shadow-black/40"
+    class="fixed inset-auto m-0 max-h-64 overflow-y-auto overscroll-contain rounded-lg border border-background-200 bg-background-100 p-1 text-sm text-foreground shadow-xl shadow-overlay/40"
 >
     {#each options as option, index (option.value)}
         <button
@@ -190,7 +190,7 @@
             <Icon
                 icon="check"
                 class={cn(
-                    "text-primary",
+                    "text-primary-text",
                     option.value !== value && "invisible",
                 )}
             />

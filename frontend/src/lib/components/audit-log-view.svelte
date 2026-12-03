@@ -45,8 +45,8 @@
 
     const severityIcons: Record<star.AuditSeverity, string> = {
         info: "bg-background-200 text-foreground/80",
-        notice: "bg-amber-400/10 text-amber-300",
-        critical: "bg-red-400/10 text-red-300",
+        notice: "bg-warning-accent/10 text-warning",
+        critical: "bg-danger-accent/10 text-danger",
     };
 
     const ranges: SelectOption[] = [
@@ -249,7 +249,7 @@
 {#snippet userLink(id: string, name: string | null)}
     <a
         href={resolve("/admin/users/[user]", { user: id })}
-        class="text-primary hover:underline"
+        class="text-primary-text hover:underline"
     >
         {#if name}
             {name}
@@ -416,7 +416,7 @@
                                 <p>No audit logs match these filters.</p>
                                 <button
                                     type="button"
-                                    class="mt-1 text-primary hover:underline"
+                                    class="mt-1 text-primary-text hover:underline"
                                     onclick={clearFilters}
                                 >
                                     Clear filters
@@ -501,7 +501,7 @@
                             href={resolve("/admin/apps/[app]", {
                                 app: log.application_id,
                             })}
-                            class="font-mono text-xs text-primary hover:underline"
+                            class="font-mono text-xs text-primary-text hover:underline"
                         >
                             {log.application_id}
                         </a>
@@ -518,7 +518,7 @@
                             href={resolve("/admin/providers/[provider]", {
                                 provider: providerId,
                             })}
-                            class="font-mono text-xs text-primary hover:underline"
+                            class="font-mono text-xs text-primary-text hover:underline"
                         >
                             {providerId}
                         </a>

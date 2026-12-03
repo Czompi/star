@@ -57,7 +57,7 @@
         <div class="mt-6 flex items-center flex-col gap-2">
             <Captcha onsuccess={submit} onerror={(e) => (captchaError = e)} />
             {#if captchaError}
-                <span role="alert" class="text-red-300 text-center text-sm">
+                <span role="alert" class="text-danger text-center text-sm">
                     {captchaError}
                 </span>
             {/if}
@@ -100,7 +100,7 @@
         {#if error}
             <div
                 role="alert"
-                class="mb-6 flex items-start gap-2 rounded-lg border border-red-400/30 bg-red-400/5 px-3 py-2 text-sm text-red-300"
+                class="mb-6 flex items-start gap-2 rounded-lg border border-danger-accent/30 bg-danger-accent/5 px-3 py-2 text-sm text-danger"
             >
                 <Icon icon="alert-triangle" class="mt-0.5 shrink-0" />
                 <span>{error}</span>
@@ -127,7 +127,7 @@
                     Remembered it?
                     <a
                         href="/login"
-                        class="text-primary hover:text-primary/80 transition-colors"
+                        class="text-primary-text hover:text-primary-text/80 transition-colors"
                     >
                         Back to login
                     </a>

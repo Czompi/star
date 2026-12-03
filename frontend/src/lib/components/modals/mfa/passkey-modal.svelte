@@ -86,7 +86,7 @@
                 </div>
 
                 {#if error}
-                    <p role="alert" class="text-sm text-red-300">{error}</p>
+                    <p role="alert" class="text-sm text-danger">{error}</p>
                 {/if}
 
                 <div class="flex justify-end gap-2">

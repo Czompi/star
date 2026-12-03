@@ -253,7 +253,7 @@
                                 aria-label="Remove passkey"
                                 onclick={() => openDelete(passkey)}
                             >
-                                <Icon icon="trash" class="text-red-300" />
+                                <Icon icon="trash" class="text-danger" />
                             </Button>
                         </div>
                     </li>

@@ -87,7 +87,7 @@
 <AuthShell>
     {#if outcome === "approved"}
         <div class="flex flex-col items-center gap-2 py-4 text-center">
-            <Icon icon="check" class="text-3xl text-emerald-300" />
+            <Icon icon="check" class="text-3xl text-success" />
             <h1 class="text-lg">Device connected</h1>
             <p class="text-muted text-sm">
                 You can close this page and return to your device.
@@ -139,7 +139,7 @@
         <GrantedScopes scopes={verification.application.scopes} class="my-6" />
 
         {#if error}
-            <p class="mb-4 text-sm text-red-300 break-words">{error}</p>
+            <p class="mb-4 text-sm text-danger break-words">{error}</p>
         {/if}
 
         <div class="flex flex-col gap-2">
@@ -185,7 +185,7 @@
                     required
                 />
                 {#if error}
-                    <p class="text-sm text-red-300 break-words">{error}</p>
+                    <p class="text-sm text-danger break-words">{error}</p>
                 {/if}
             </div>
 

@@ -52,7 +52,7 @@
             <p class="text-sm text-muted">No known disposable domain matches this search.</p>
         {/if}
     {:else if failed}
-        <p role="alert" class="text-sm text-red-300">
+        <p role="alert" class="text-sm text-danger">
             Failed to load the disposable domain list.
         </p>
     {:else}

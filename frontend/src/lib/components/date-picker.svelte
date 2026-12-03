@@ -78,7 +78,7 @@
         <DatePicker.Input
             {name}
             class={cn(
-                "border-background-200 bg-background dark:bg-input/30 flex h-9 w-full min-w-0 items-center rounded-md border py-1 pr-1 pl-3 text-base shadow-xs transition-[color,box-shadow] md:text-sm",
+                "border-background-200 bg-background flex h-9 w-full min-w-0 items-center rounded-md border py-1 pr-1 pl-3 text-base shadow-xs transition-[color,box-shadow] md:text-sm",
                 "focus-within:border-foreground/80 focus-within:ring-foreground/50 focus-within:ring-1",
                 "data-disabled:cursor-not-allowed data-disabled:opacity-50",
             )}
@@ -110,7 +110,7 @@
         align="end"
         alignOffset={-4}
         sideOffset={8}
-        class="z-50 rounded-lg border border-background-200 bg-background-100 p-3 text-sm text-foreground shadow-xl shadow-black/40"
+        class="z-50 rounded-lg border border-background-200 bg-background-100 p-3 text-sm text-foreground shadow-xl shadow-overlay/40"
     >
         <DatePicker.Calendar class="w-72">
             {#snippet children({ months: grids, weekdays })}
@@ -169,7 +169,7 @@
                                                 class={cn(
                                                     "mx-auto flex size-9 items-center justify-center rounded-md transition-colors outline-none hover:bg-background-200",
                                                     "focus-visible:ring-foreground/50 focus-visible:ring-1",
-                                                    "data-today:font-semibold data-today:text-primary",
+                                                    "data-today:font-semibold data-today:text-primary-text",
                                                     "data-outside-month:text-muted/50",
                                                     "data-selected:bg-primary data-selected:text-primary-foreground! data-selected:hover:bg-primary",
                                                     "data-disabled:pointer-events-none data-disabled:text-muted/30",

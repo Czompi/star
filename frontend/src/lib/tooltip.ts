@@ -14,7 +14,7 @@ export const tooltip =
     element.role = "tooltip";
     element.textContent = text;
     element.className =
-      "pointer-events-none fixed inset-auto m-0 max-w-xs rounded-md border border-background-200 bg-background-100 px-2 py-1 text-xs text-foreground shadow-lg shadow-black/40 animate-in fade-in-0 duration-100";
+      "pointer-events-none fixed inset-auto m-0 max-w-xs rounded-md border border-background-200 bg-background-100 px-2 py-1 text-xs text-foreground shadow-lg shadow-overlay/40 animate-in fade-in-0 duration-100";
 
     document.body.append(element);
 

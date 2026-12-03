@@ -178,7 +178,7 @@
     </div>
 
     {#if issue}
-      <p class="mt-4 flex items-start gap-2 text-sm text-red-300">
+      <p class="mt-4 flex items-start gap-2 text-sm text-danger">
         <Icon icon="alert-triangle" class="mt-0.5" />
         {issue}
       </p>
@@ -246,7 +246,7 @@
                 >
                   {PASSWORD_ALGORITHMS[entry].label}
                   {#if entry === status.algorithm}
-                    <Icon icon="check" class="text-primary" />
+                    <Icon icon="check" class="text-primary-text" />
                   {/if}
                 </dt>
                 <dd class="text-lg font-semibold">
@@ -260,7 +260,7 @@
           </dl>
         {/if}
       {:else if statusFailed}
-        <p class="flex items-center gap-2 text-sm text-red-300">
+        <p class="flex items-center gap-2 text-sm text-danger">
           <Icon icon="alert-triangle" />
           Failed to load the migration status
         </p>

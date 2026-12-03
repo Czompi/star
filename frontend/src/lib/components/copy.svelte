@@ -38,7 +38,7 @@
     onclick={click}
     class={cn(
         "inline-flex shrink-0 items-center justify-center rounded p-0.5 text-muted transition-colors hover:text-foreground",
-        clicked && "text-emerald-300 hover:text-emerald-300",
+        clicked && "text-success hover:text-success",
         props.class,
     )}
 >
