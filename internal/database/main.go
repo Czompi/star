@@ -130,6 +130,56 @@ func Migrate(pool *Database) (bool, error) {
 	return after != before, err
 }
 
+func (db *Database) Prepare(ctx context.Context) error {
+	preflight, err := db.PrepareIntegrity(ctx)
+	if err != nil {
+		return fmt.Errorf("the database failed its integrity checks: %w", err)
+	}
+
+	migrated, err := Migrate(db)
+	if err != nil {
+		return fmt.Errorf("failed to migrate the database: %w", err)
+	}
+
+	if err := db.EnsureIntegrity(ctx, migrated, preflight); err != nil {
+		return fmt.Errorf("failed to verify database integrity: %w", err)
+	}
+
+	go db.Reencrypt(context.WithoutCancel(ctx))
+	return nil
+}
+
+func (db *Database) ResetConnections() {
+	db.db.SetMaxIdleConns(0)
+	db.db.SetMaxIdleConns(2)
+	db.pool.Reset()
+}
+
+func (db *Database) TryLock(ctx context.Context, name string) (func(), bool, error) {
+	conn, err := db.pool.Acquire(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+
+	locked := false
+	err = conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtext($1))`, name).Scan(&locked)
+
+	if err != nil || !locked {
+		conn.Release()
+		return nil, false, err
+	}
+
+	release := func() {
+		if _, err := conn.Exec(context.Background(), `SELECT pg_advisory_unlock(hashtext($1))`, name); err != nil {
+			slog.Warn("failed to release advisory lock", "name", name, "err", err)
+		}
+
+		conn.Release()
+	}
+
+	return release, true, nil
+}
+
 func (db *Database) WarnInsecureRole(ctx context.Context) {
 	superuser, err := sqlx.OneContext[bool](ctx, db.DB(), `SELECT rolsuper FROM pg_roles WHERE rolname = current_user`)
 	if err != nil {

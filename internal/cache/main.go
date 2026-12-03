@@ -14,7 +14,9 @@ func StartTicker(state *state.StarServer) {
 	go func() {
 		for {
 			<-ticker.C
-			UpdateCache(state)
+			if !state.Restoring.Load() {
+				UpdateCache(state)
+			}
 		}
 	}()
 }

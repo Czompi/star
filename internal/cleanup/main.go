@@ -14,7 +14,9 @@ func StartTicker(state *state.StarServer) {
 	go func() {
 		for {
 			<-ticker.C
-			Cleanup(state)
+			if !state.Restoring.Load() {
+				Cleanup(state)
+			}
 		}
 	}()
 
@@ -26,6 +28,10 @@ func StartTicker(state *state.StarServer) {
 
 		for {
 			<-auditTicker.C
+			if state.Restoring.Load() {
+				continue
+			}
+
 			PrepareAuditLogs(context.Background(), state)
 			CleanupAuditLogs(context.Background(), state)
 		}
@@ -34,7 +40,9 @@ func StartTicker(state *state.StarServer) {
 	go func() {
 		for {
 			time.Sleep(time.Hour)
-			state.Database.SweepIntegrity(context.Background())
+			if !state.Restoring.Load() {
+				state.Database.SweepIntegrity(context.Background())
+			}
 		}
 	}()
 }

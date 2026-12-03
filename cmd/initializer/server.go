@@ -10,6 +10,7 @@ import (
 
 	"github.com/joho/godotenv"
 	"github.com/lmittmann/tint"
+	"github.com/tubblelive/star/internal/backup"
 	"github.com/tubblelive/star/internal/cache"
 	"github.com/tubblelive/star/internal/cleanup"
 	"github.com/tubblelive/star/internal/config"
@@ -50,24 +51,10 @@ func PrepareServer() *state.StarServer {
 
 	db.WarnInsecureRole(context.Background())
 
-	preflight, err := db.PrepareIntegrity(context.Background())
-	if err != nil {
-		slog.Error("refusing to start, the database failed its integrity checks", "err", err)
+	if err := db.Prepare(context.Background()); err != nil {
+		slog.Error("refusing to start", "err", err)
 		return nil
 	}
-
-	migrated, err := database.Migrate(db)
-	if err != nil {
-		slog.Error("failed to migrate database", "err", err)
-		return nil
-	}
-
-	if err := db.EnsureIntegrity(context.Background(), migrated, preflight); err != nil {
-		slog.Error("failed to verify database integrity", "err", err)
-		return nil
-	}
-
-	go db.Reencrypt(context.Background())
 
 	relyingParty, err := passkey.NewRelyingParty(config)
 	if err != nil {
@@ -92,6 +79,7 @@ func PrepareServer() *state.StarServer {
 	// Get our cache up to date, and cleanup dead and old records
 	cache.StartTicker(&star)
 	cleanup.StartTicker(&star)
+	backup.StartScheduler(&star)
 
 	if star.DefaultApp.Load() == nil {
 		slog.Error("failed to load the built-in star application")

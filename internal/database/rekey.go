@@ -131,6 +131,7 @@ func (db *Database) Reencrypt(ctx context.Context) {
 		func() (int, error) { return reencryptColumn[Settings](ctx, db, "smtp_password") },
 		func() (int, error) { return reencryptColumn[Settings](ctx, db, "resend_api_key") },
 		func() (int, error) { return reencryptColumn[Settings](ctx, db, "turnstile_secret_key") },
+		func() (int, error) { return reencryptColumn[BackupSettings](ctx, db, "s3_secret_key") },
 		func() (int, error) { return reencryptColumn[SigningKey](ctx, db, "public_key") },
 		func() (int, error) { return reencryptColumn[SigningKey](ctx, db, "private_key") },
 		func() (int, error) { return reencryptColumn[Provider](ctx, db, "client_secret") },

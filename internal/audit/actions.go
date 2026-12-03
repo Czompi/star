@@ -17,6 +17,7 @@ const (
 	TargetProvider    TargetType = "provider"
 	TargetKey         TargetType = "key"
 	TargetAlert       TargetType = "alert"
+	TargetBackup      TargetType = "backup"
 )
 
 const (
@@ -108,6 +109,14 @@ const (
 	SettingsUpdate      Action = "settings.update"
 	BrandingUpdate      Action = "branding.update"
 	AuditSettingsUpdate Action = "audit.settings_update"
+
+	BackupCreate         Action = "backup.create"
+	BackupDelete         Action = "backup.delete"
+	BackupDownload       Action = "backup.download"
+	BackupRestore        Action = "backup.restore"
+	BackupSync           Action = "backup.sync"
+	BackupSettingsUpdate Action = "backup.settings_update"
+	BackupPassphraseSet  Action = "backup.passphrase_set"
 )
 
 type Definition struct {
@@ -202,6 +211,14 @@ var Definitions = []Definition{
 	{SettingsUpdate, "Server settings updated", "Settings", SeverityCritical},
 	{BrandingUpdate, "Branding updated", "Settings", SeverityInfo},
 	{AuditSettingsUpdate, "Audit log settings updated", "Settings", SeverityCritical},
+
+	{BackupCreate, "Backup started", "Backups", SeverityInfo},
+	{BackupDelete, "Backup deleted", "Backups", SeverityCritical},
+	{BackupDownload, "Backup downloaded", "Backups", SeverityCritical},
+	{BackupRestore, "Backup restored", "Backups", SeverityCritical},
+	{BackupSync, "Backups imported from storage", "Backups", SeverityNotice},
+	{BackupSettingsUpdate, "Backup settings updated", "Backups", SeverityCritical},
+	{BackupPassphraseSet, "Backup passphrase changed", "Backups", SeverityCritical},
 }
 
 func ActionsInCategory(category string) []string {
